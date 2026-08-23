@@ -1,6 +1,6 @@
 {
   "appId": "com.harrisrehman.annex",
-  "appName": "Annex 5.90",
+  "appName": "Annex 5.91",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
