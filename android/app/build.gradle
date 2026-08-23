@@ -1,6 +1,6 @@
 apply plugin: 'com.android.application'
 
-def annexVersionName = "0.5.92"
+def annexVersionName = "0.5.93"
 
 android {
     namespace = "com.harrisrehman.annex"

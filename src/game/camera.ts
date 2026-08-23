@@ -2,6 +2,8 @@ import { WORLD_H, WORLD_W } from "./config";
 import type { Point } from "./types";
 
 export const ZOOM_MAX = 3;
+/** Must zoom past full-map view by this factor before sending troops. */
+export const SEND_ZOOM_FACTOR = 1.12;
 
 export type Camera = {
   scale: number;
@@ -13,6 +15,11 @@ export type Camera = {
 
 export function minScale(width: number, height: number): number {
   return Math.min(width / WORLD_W, height / WORLD_H);
+}
+
+export function canSendTroops(cam: Camera): boolean {
+  const min = minScale(cam.width, cam.height);
+  return cam.scale > min * SEND_ZOOM_FACTOR + 0.0001;
 }
 
 export function fitCamera(width: number, height: number): Camera {

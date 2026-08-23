@@ -323,6 +323,9 @@ function drawBase(ctx: CanvasRenderingContext2D, t: Territory, selected: boolean
   }
 }
 
+const FEET_MARK_Y = 11;
+const FEET_MARK_SCALE = 0.7;
+
 function drawSoldierSprite(
   ctx: CanvasRenderingContext2D,
   s: Soldier,
@@ -356,12 +359,21 @@ function drawSoldierSprite(
     ctx.fill();
   }
 
-  if (selected) drawSelectionMark(ctx);
   ctx.restore();
+  if (selected) drawSelectionMark(ctx, s.x, s.y + FEET_MARK_Y * scale, scale);
 }
 
-function drawSelectionMark(ctx: CanvasRenderingContext2D): void {
+/** Screen-space feet bracket; stays horizontal as units rotate. */
+function drawSelectionMark(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  unitScale = 1,
+): void {
+  const mark = FEET_MARK_SCALE * unitScale;
   ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(mark, mark);
   ctx.strokeStyle = DESERT.goldSoft;
   ctx.fillStyle = DESERT.goldSoft;
   ctx.lineWidth = 1.2;
@@ -441,8 +453,8 @@ function drawSpearman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boole
   ctx.arc(-0.8, -1.5, 1.2, 0, Math.PI * 2);
   ctx.fill();
 
-  if (selected) drawSelectionMark(ctx);
   ctx.restore();
+  if (selected) drawSelectionMark(ctx, s.x, s.y + FEET_MARK_Y * sc, sc);
 }
 
 function bowDrawPhase(s: Soldier): number {
@@ -528,8 +540,8 @@ function drawBowman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean
     ctx.fill();
   }
 
-  if (selected) drawSelectionMark(ctx);
   ctx.restore();
+  if (selected) drawSelectionMark(ctx, s.x, s.y + FEET_MARK_Y * sc, sc);
 }
 
 function drawBowmanUnit(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean, game: Game): void {

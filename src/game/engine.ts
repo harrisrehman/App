@@ -19,6 +19,7 @@ import {
   ringRadius,
   rules,
 } from "./config";
+import { SEND_ZOOM_FACTOR } from "./camera";
 import {
   behindSign,
   closePath,
@@ -148,6 +149,8 @@ export class Game {
   filterTap = 0;
   difficulty: Difficulty = "medium";
   rng: () => number;
+  viewScale = 1;
+  viewMinScale = 1;
 
   constructor(seed = Date.now(), bots = 1, difficulty: Difficulty = "medium") {
     this.bots = Math.max(1, Math.min(4, bots));
@@ -155,6 +158,15 @@ export class Game {
     this.rng = mulberry32(seed);
     this.territories = createMap(seed, this.bots, this.difficulty);
     this.seedOwned();
+  }
+
+  setView(scale: number, minScale: number): void {
+    this.viewScale = scale;
+    this.viewMinScale = minScale;
+  }
+
+  canSendTroops(): boolean {
+    return this.viewScale > this.viewMinScale * SEND_ZOOM_FACTOR + 0.0001;
   }
 
   restart(seed = Date.now(), bots = this.bots): void {
@@ -319,6 +331,10 @@ export class Game {
       return this.selectBase(id);
     }
     if (this.picked.size > 0 || homes.some((from) => from !== id)) {
+      if (!this.canSendTroops()) {
+        this.notice = "Zoom in to send troops.";
+        return false;
+      }
       if (this.sendSelected(id)) return true;
       this.notice =
         this.sendFilter === "gunner"

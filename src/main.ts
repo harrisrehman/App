@@ -1,4 +1,4 @@
-import { clampCamera, fitCamera, type Camera } from "./game/camera";
+import { clampCamera, fitCamera, minScale, type Camera } from "./game/camera";
 import { GAME_NAME } from "./game/config";
 import type { Difficulty, SendFilter } from "./game/types";
 import { Commander } from "./game/ai";
@@ -650,6 +650,7 @@ function startGame(bots = 1, difficulty: Difficulty = "medium"): void {
       else showToast(note);
     }
     for (const ai of ais) ai.tick(game, dt);
+    game.setView(cam.scale, minScale(cam.width, cam.height));
     render(draw, game, cam);
     syncHud();
     syncWall();

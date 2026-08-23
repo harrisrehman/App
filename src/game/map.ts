@@ -67,6 +67,33 @@ function minDist(p: Point, pts: Point[]): number {
   return best;
 }
 
+function inUiZone(p: Point): boolean {
+  if (p.y > WORLD_H - 120) return true;
+  if (p.x < 250 && p.y > WORLD_H - 380) return true;
+  if (Math.abs(p.x - WORLD_W * 0.5) < 200 && p.y > WORLD_H - 150) return true;
+  return false;
+}
+
+function pushFromUiZones(list: Territory[]): void {
+  for (const t of list) {
+    let { x, y } = t.center;
+    if (x < 250 && y > WORLD_H - 380) {
+      y -= 36;
+      x += 24;
+    }
+    if (Math.abs(x - WORLD_W * 0.5) < 200 && y > WORLD_H - 150) {
+      y -= 44;
+    }
+    if (y > WORLD_H - 110) {
+      y -= (y - (WORLD_H - 110)) * 0.65 + 8;
+    }
+    t.center.x = x;
+    t.center.y = y;
+    clampCenter(t, ringRadius(t.radius));
+    applyShape(t, t.shape);
+  }
+}
+
 function tryPlace(rng: () => number, n: number, gap: number): Point[] {
   const { x0, y0, w, h } = inBounds();
   const pts: Point[] = [];
@@ -85,6 +112,7 @@ function tryPlace(rng: () => number, n: number, gap: number): Point[] {
     let placed: Point | null = null;
     for (let s = 0; s < 40; s++) {
       const p = randPoint(rng, x0 + qx * w * 0.5, y0 + qy * h * 0.5, w * 0.5, h * 0.5);
+      if (inUiZone(p)) continue;
       if (pts.length === 0 || minDist(p, pts) >= gap) {
         placed = p;
         break;
@@ -95,6 +123,7 @@ function tryPlace(rng: () => number, n: number, gap: number): Point[] {
 
   for (let i = 0; i < n * 220 && pts.length < n; i++) {
     const p = randPoint(rng, x0, y0, w, h);
+    if (inUiZone(p)) continue;
     if (minDist(p, pts) >= gap) pts.push(p);
   }
   return pts;
@@ -222,11 +251,31 @@ export function createMap(seed = 20260815, bots = 1, difficulty: Difficulty = "m
   });
 
   separateBases(territories);
+  pushFromUiZones(territories);
+  separateBases(territories);
   const placed = territories.map((t) => t.center);
   for (const t of territories) t.neighbors = nearestIds(t.id, placed, 4);
 
   const starts = pickStarts(placed, rng, bots + 1);
-  const playerId = starts[0];
+  let playerId = starts[0];
+  if (inUiZone(placed[playerId])) {
+    let alt = playerId;
+    let bestY = -1;
+    for (let i = 0; i < placed.length; i++) {
+      if (starts.includes(i)) continue;
+      if (inUiZone(placed[i])) continue;
+      if (placed[i].y > bestY) {
+        bestY = placed[i].y;
+        alt = i;
+      }
+    }
+    if (alt !== playerId) {
+      const swap = starts.indexOf(alt);
+      if (swap >= 0) starts[swap] = playerId;
+      else starts[0] = alt;
+      playerId = starts[0];
+    }
+  }
   territories[playerId].owner = "player";
   territories[playerId].troops = START_TROOPS;
   territories[playerId].health = rules.baseHealth;
