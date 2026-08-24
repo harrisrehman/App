@@ -39,6 +39,12 @@ Backup raw link on main:
 
 https://github.com/harrisrehman/App/raw/main/downloads/annex-5.90.apk
 
+## Play in browser (Chrome)
+
+https://raw.githack.com/harrisrehman/App/main/dist/index.html
+
+Shortcut: https://raw.githack.com/harrisrehman/App/main/downloads/play.html
+
 ## Dev on computer
 
 ```bash
