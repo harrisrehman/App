@@ -13,6 +13,7 @@ import {
   rules,
 } from "./config";
 import { dist } from "./geo";
+import { HUD_BASE_PAD, pointInHudZone, pushPointFromHudZones } from "./hudZones";
 import { mulberry32, randInt } from "./rng";
 import { BOTS, type BaseShape, type BotId, type Difficulty, type Owner, type Point, type Territory } from "./types";
 
@@ -68,29 +69,21 @@ function minDist(p: Point, pts: Point[]): number {
 }
 
 function inUiZone(p: Point): boolean {
-  if (p.y > WORLD_H - 120) return true;
-  if (p.x < 250 && p.y > WORLD_H - 380) return true;
-  if (Math.abs(p.x - WORLD_W * 0.5) < 200 && p.y > WORLD_H - 150) return true;
-  return false;
+  return pointInHudZone(p, HUD_BASE_PAD);
 }
 
-function pushFromUiZones(list: Territory[]): void {
-  for (const t of list) {
-    let { x, y } = t.center;
-    if (x < 250 && y > WORLD_H - 380) {
-      y -= 36;
-      x += 24;
+function clearHudOverlap(list: Territory[]): void {
+  const ring = ringRadius(BASE_RADIUS);
+  for (let pass = 0; pass < 48; pass++) {
+    let moved = false;
+    for (const t of list) {
+      if (!inUiZone(t.center)) continue;
+      moved = true;
+      pushPointFromHudZones(t.center, HUD_BASE_PAD);
+      clampCenter(t, ring);
+      applyShape(t, t.shape);
     }
-    if (Math.abs(x - WORLD_W * 0.5) < 200 && y > WORLD_H - 150) {
-      y -= 44;
-    }
-    if (y > WORLD_H - 110) {
-      y -= (y - (WORLD_H - 110)) * 0.65 + 8;
-    }
-    t.center.x = x;
-    t.center.y = y;
-    clampCenter(t, ringRadius(t.radius));
-    applyShape(t, t.shape);
+    if (!moved) break;
   }
 }
 
@@ -251,8 +244,9 @@ export function createMap(seed = 20260815, bots = 1, difficulty: Difficulty = "m
   });
 
   separateBases(territories);
-  pushFromUiZones(territories);
+  clearHudOverlap(territories);
   separateBases(territories);
+  clearHudOverlap(territories);
   const placed = territories.map((t) => t.center);
   for (const t of territories) t.neighbors = nearestIds(t.id, placed, 4);
 
