@@ -31,4 +31,11 @@ config = config.replace(
 );
 writeFileSync(configPath, config);
 
+for (const htmlPath of ["index.html"]) {
+  let html = readFileSync(htmlPath, "utf8");
+  html = html.replace(/(<p id="menu-ver">)v[^<]+(<\/p>)/, `$1v${version.version}$2`);
+  html = html.replace(/(<span id="version">)v[^<]+(<\/span>)/, `$1v${version.version}$2`);
+  writeFileSync(htmlPath, html);
+}
+
 console.log(`wrote version ${version.version} build ${version.build} (${version.apkFile})`);

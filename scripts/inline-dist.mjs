@@ -31,6 +31,8 @@ html = html.replaceAll('url("../fonts/', 'url("./fonts/');
 html = html.replaceAll("url(../menu/", "url(./menu/");
 html = html.replaceAll("url('../menu/", "url('./menu/");
 html = html.replaceAll('url("../menu/', 'url("./menu/');
+html = html.replace(/(<p id="menu-ver">)v[^<]+(<\/p>)/, `$1v${pkg.version}$2`);
+html = html.replace(/(<span id="version">)v[^<]+(<\/span>)/, `$1v${pkg.version}$2`);
 
 writeFileSync("dist/annex.html", html);
 writeFileSync("dist/index.html", html);
