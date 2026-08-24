@@ -1,14 +1,19 @@
 import {
+  BASE_ART_FACTOR,
   BASE_ART_URL,
   COLORS,
   DEFENSE_FIRE,
+  FACTION_BASE_ART,
   RING_SPIN,
   SOLDIER_ART_URL,
+  SOLDIER_DRAW_SIZE,
   SOLDIER_RUN_FPS,
   SOLDIER_RUN_SHEET_URL,
+  UNIT_DRAW_SCALE,
   WORLD_H,
   WORLD_W,
   rules,
+  spearPull,
 } from "./config";
 import {
   SOLDIER_IDLE_RECT,
@@ -22,6 +27,7 @@ import { perimeterRadius, type Game } from "./engine";
 import { isClosedLasso } from "./geo";
 import { mulberry32 } from "./rng";
 import type { Owner, Pop, Shot, Soldier, Territory } from "./types";
+import { isFaction } from "./types";
 
 const DESERT = {
   ground: "#2a1e14",
@@ -32,7 +38,10 @@ const DESERT = {
   stoneDark: "#6a5438",
   shadow: "rgba(0,0,0,0.38)",
   tunic: "#e8e0d0",
-  helm: "#a89888",
+  helmRim: "#454544",
+  helmLeft: "#a3a39c",
+  helmRight: "#6c6c6a",
+  helmRidge: "#e8e4d8",
   spear: "#6a5840",
   gold: "#c5a15a",
   goldSoft: "#e8d48a",
@@ -105,7 +114,7 @@ function drawDesertGround(ctx: CanvasRenderingContext2D): void {
 
 type ArtCache = { img: HTMLImageElement | null; loading: boolean };
 
-const baseCache: ArtCache = { img: null, loading: false };
+const baseCaches = new Map<string, ArtCache>();
 const soldierCache: ArtCache = { img: null, loading: false };
 const soldierRunCache: ArtCache = { img: null, loading: false };
 
@@ -230,8 +239,24 @@ function ensureArt(url: string, cache: ArtCache): HTMLImageElement | null {
   return null;
 }
 
-function ensureBaseArt(): HTMLImageElement | null {
-  return ensureArt(BASE_ART_URL, baseCache);
+function baseArtUrl(owner: Owner): string {
+  if (isFaction(owner) && owner in FACTION_BASE_ART) {
+    return FACTION_BASE_ART[owner as keyof typeof FACTION_BASE_ART];
+  }
+  return BASE_ART_URL;
+}
+
+function baseCacheFor(url: string): ArtCache {
+  let cache = baseCaches.get(url);
+  if (!cache) {
+    cache = { img: null, loading: false };
+    baseCaches.set(url, cache);
+  }
+  return cache;
+}
+
+function ensureBaseArt(owner: Owner): HTMLImageElement | null {
+  return ensureArt(baseArtUrl(owner), baseCacheFor(baseArtUrl(owner)));
 }
 
 function ensureSoldierArt(): HTMLImageElement | null {
@@ -245,10 +270,8 @@ function ensureSoldierRunSheet(): HTMLImageElement | null {
 function drawFort(ctx: CanvasRenderingContext2D, t: Territory): void {
   const { x: cx, y: cy } = t.center;
   const r = t.radius;
-  const owned = t.owner !== "neutral";
-  const trim = accent(t.owner);
-  const art = ensureBaseArt();
-  const size = r * 2.35;
+  const art = ensureBaseArt(t.owner);
+  const size = r * BASE_ART_FACTOR;
 
   if (art?.complete && art.naturalWidth > 0) {
     ctx.drawImage(art, cx - size / 2, cy - size / 2, size, size);
@@ -258,41 +281,35 @@ function drawFort(ctx: CanvasRenderingContext2D, t: Territory): void {
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
   }
-
-  if (owned) {
-    ctx.strokeStyle = trim;
-    ctx.globalAlpha = 0.88;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.96, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
 }
 
 function drawBaseCenter(ctx: CanvasRenderingContext2D, t: Territory): void {
   const { x: cx, y: cy } = t.center;
-  const count = Math.floor(t.troops);
+  const size = t.radius * BASE_ART_FACTOR;
   const barW = 34;
   const barH = 4;
   const barX = cx - barW / 2;
   const ratio = Math.max(0, Math.min(1, t.health / rules.baseHealth));
+  const hudY = cy + size * 0.54;
 
-  ctx.fillStyle = DESERT.text;
-  ctx.font = '700 17px Cinzel, "Palatino Linotype", Palatino, serif';
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.shadowColor = "rgba(0,0,0,0.75)";
-  ctx.shadowBlur = 4;
-  ctx.fillText(String(count), cx, cy - 6);
-  ctx.shadowBlur = 0;
+  if (t.owner === "player") {
+    const count = Math.floor(t.troops);
+    ctx.fillStyle = DESERT.text;
+    ctx.font = '700 17px Cinzel, "Palatino Linotype", Palatino, serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(0,0,0,0.75)";
+    ctx.shadowBlur = 4;
+    ctx.fillText(String(count), cx, hudY);
+    ctx.shadowBlur = 0;
+  }
 
-  const barY = cy + 10;
+  const barY = t.owner === "player" ? hudY + 12 : hudY;
   ctx.fillStyle = "rgba(0,0,0,0.55)";
   ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
   ctx.fillStyle = "#120c08";
   ctx.fillRect(barX, barY, barW, barH);
-  ctx.fillStyle = t.owner === "neutral" ? DESERT.stoneDark : accent(t.owner);
+  ctx.fillStyle = accent(t.owner);
   ctx.fillRect(barX, barY, barW * ratio, barH);
 }
 
@@ -323,7 +340,7 @@ function drawBase(ctx: CanvasRenderingContext2D, t: Territory, selected: boolean
   }
 }
 
-const FEET_MARK_Y = 11;
+const FEET_MARK_Y = 7 * UNIT_DRAW_SCALE;
 const FEET_MARK_SCALE = 0.7;
 
 function drawSoldierSprite(
@@ -333,7 +350,7 @@ function drawSoldierSprite(
   game: Game,
   scale = 1,
 ): void {
-  const size = 37.5 * scale;
+  const size = SOLDIER_DRAW_SIZE * scale;
   const runSheet = ensureSoldierRunSheet();
   const staticArt = ensureSoldierArt();
 
@@ -380,36 +397,96 @@ function drawSelectionMark(
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.beginPath();
-  ctx.moveTo(-6, 9);
-  ctx.lineTo(-6, 12);
-  ctx.lineTo(6, 12);
-  ctx.lineTo(6, 9);
+  ctx.moveTo(-6, 7);
+  ctx.lineTo(-6, 10);
+  ctx.lineTo(6, 10);
+  ctx.lineTo(6, 7);
   ctx.stroke();
   ctx.beginPath();
-  ctx.moveTo(-8, 11);
-  ctx.lineTo(-6, 9);
-  ctx.moveTo(8, 11);
-  ctx.lineTo(6, 9);
+  ctx.moveTo(-8, 9);
+  ctx.lineTo(-6, 7);
+  ctx.moveTo(8, 9);
+  ctx.lineTo(6, 7);
   ctx.stroke();
   ctx.beginPath();
-  ctx.moveTo(0, -9);
-  ctx.lineTo(0, -6);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0, 12, 1.2, 0, Math.PI * 2);
+  ctx.arc(0, 10, 1.2, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
 
+function fillUnitShield(ctx: CanvasRenderingContext2D): void {
+  const inner = -4;
+  const outer = -6;
+  const top = -5.5;
+  const bot = 6.5;
+  const mid = (top + bot) / 2;
+  const sagitta = 1.8;
+  const ctrl = sagitta * 2;
+  ctx.beginPath();
+  ctx.moveTo(inner, top);
+  ctx.quadraticCurveTo(inner - ctrl, mid, inner, bot);
+  ctx.lineTo(outer, bot);
+  ctx.quadraticCurveTo(outer - ctrl, mid, outer, top);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+/** Low-poly bascinet; ridge points along frontAxis. */
+function drawUnitHelm(ctx: CanvasRenderingContext2D, frontAxis: number): void {
+  const cx = 0;
+  const cy = -1;
+  const back = 1.6;
+  const rx = 3.75;
+  const ry = 3.3;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(frontAxis);
+  ctx.translate(-back, 0);
+
+  ctx.fillStyle = DESERT.helmRim;
+  ctx.beginPath();
+  ctx.ellipse(0.12, 0, rx + 0.55, ry + 0.42, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.fillStyle = DESERT.helmLeft;
+  ctx.fillRect(-rx - 1, -ry - 1, rx * 2 + 2, ry + 1);
+  ctx.fillStyle = DESERT.helmRight;
+  ctx.fillRect(-rx - 1, 0, rx * 2 + 2, ry + 1);
+  ctx.restore();
+
+  ctx.fillStyle = DESERT.helmRidge;
+  ctx.beginPath();
+  ctx.moveTo(rx * 0.96, 0);
+  ctx.lineTo(rx * 0.12, -0.82);
+  ctx.lineTo(-rx * 0.72, -1.12);
+  ctx.lineTo(-rx * 0.92, 0);
+  ctx.lineTo(-rx * 0.72, 1.12);
+  ctx.lineTo(rx * 0.12, 0.82);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+}
+
 function drawSpearman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean, game: Game): void {
-  const angle = soldierRunning(s) ? soldierMoveAngle(s, game) : soldierAngle(s);
+  const running = soldierRunning(s);
+  const striking = s.state === "strike";
+  const facing = striking || running ? (striking ? soldierAngle(s) : soldierMoveAngle(s, game)) : soldierAngle(s);
+  const rot = running || striking ? facing + Math.PI / 2 : facing;
   const trim = accent(s.owner);
   const pop = s.state === "eject" ? 0.55 + s.ejectT * 0.45 : 1;
-  const sc = pop;
+  const sc = pop * UNIT_DRAW_SCALE;
+  const pull = striking ? spearPull(s.strikeT) : 0;
 
   ctx.save();
   ctx.translate(s.x, s.y);
-  ctx.rotate(angle);
+  ctx.rotate(rot);
   ctx.scale(sc, sc);
 
   ctx.fillStyle = DESERT.shadow;
@@ -419,42 +496,33 @@ function drawSpearman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boole
 
   ctx.strokeStyle = DESERT.spear;
   ctx.lineWidth = 2;
+  ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.moveTo(-2, 0);
-  ctx.lineTo(16, 0);
+  ctx.moveTo(4, 7 + pull);
+  ctx.lineTo(4, -12 + pull);
   ctx.stroke();
   ctx.fillStyle = "#8a7860";
   ctx.beginPath();
-  ctx.moveTo(16, 0);
-  ctx.lineTo(12, -2.5);
-  ctx.lineTo(12, 2.5);
+  ctx.moveTo(4, -14 + pull);
+  ctx.lineTo(5.1, -10.5 + pull);
+  ctx.lineTo(2.9, -10.5 + pull);
   ctx.closePath();
   ctx.fill();
 
   ctx.fillStyle = trim;
   ctx.strokeStyle = DESERT.stoneDark;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.arc(-5, 0.5, 5.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+  ctx.lineWidth = 0.5;
+  fillUnitShield(ctx);
 
   ctx.fillStyle = DESERT.tunic;
   ctx.beginPath();
   ctx.ellipse(0, 1, 5, 4.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = DESERT.helm;
-  ctx.beginPath();
-  ctx.arc(0, -1, 3.8, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = "#c8beb0";
-  ctx.beginPath();
-  ctx.arc(-0.8, -1.5, 1.2, 0, Math.PI * 2);
-  ctx.fill();
+  drawUnitHelm(ctx, -Math.PI / 2);
 
   ctx.restore();
-  if (selected) drawSelectionMark(ctx, s.x, s.y + FEET_MARK_Y * sc, sc);
+  if (selected) drawSelectionMark(ctx, s.x, s.y + FEET_MARK_Y * pop, pop);
 }
 
 function bowDrawPhase(s: Soldier): number {
@@ -473,7 +541,7 @@ function drawBowman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean
       : soldierAngle(s);
   const trim = accent(s.owner);
   const pop = s.state === "eject" ? 0.55 + s.ejectT * 0.45 : 1;
-  const sc = pop;
+  const sc = pop * UNIT_DRAW_SCALE;
   const pull = bowDrawPhase(s);
   const bowFront = 15;
   const nockX = 5 - pull * 7;
@@ -497,25 +565,15 @@ function drawBowman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean
 
   ctx.fillStyle = trim;
   ctx.strokeStyle = DESERT.stoneDark;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.arc(-5, 0.5, 5.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+  ctx.lineWidth = 0.5;
+  fillUnitShield(ctx);
 
   ctx.fillStyle = DESERT.tunic;
   ctx.beginPath();
   ctx.ellipse(0, 1, 5, 4.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = DESERT.helm;
-  ctx.beginPath();
-  ctx.arc(0, -1, 3.8, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = "#c8beb0";
-  ctx.beginPath();
-  ctx.arc(-0.8, -1.5, 1.2, 0, Math.PI * 2);
-  ctx.fill();
+  drawUnitHelm(ctx, 0);
 
   ctx.strokeStyle = DESERT.goldSoft;
   ctx.lineWidth = pull > 0.05 ? 1.1 : 0.9;
@@ -541,7 +599,7 @@ function drawBowman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean
   }
 
   ctx.restore();
-  if (selected) drawSelectionMark(ctx, s.x, s.y + FEET_MARK_Y * sc, sc);
+  if (selected) drawSelectionMark(ctx, s.x, s.y + FEET_MARK_Y * pop, pop);
 }
 
 function drawBowmanUnit(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean, game: Game): void {
@@ -553,6 +611,44 @@ function soldierPicked(game: Game, s: Soldier): boolean {
   if (game.picked.has(s.id)) return true;
   if (s.wallId != null || game.sendFilter !== "all") return false;
   return game.selected.has(s.homeId);
+}
+
+function drawPathfinding(ctx: CanvasRenderingContext2D, game: Game): void {
+  const lines = game.pathfindingLines();
+  if (lines.length === 0) return;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.setLineDash([5, 4]);
+  for (const line of lines) {
+    const { points } = line;
+    ctx.strokeStyle = accent(line.owner);
+    ctx.fillStyle = accent(line.owner);
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (let i = 3; i < points.length; i += 4) {
+      const a = points[i - 1];
+      const b = points[i];
+      const angle = Math.atan2(b.y - a.y, b.x - a.x);
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.moveTo(3.5, 0);
+      ctx.lineTo(-2.5, -2.2);
+      ctx.lineTo(-2.5, 2.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.setLineDash([5, 4]);
+  }
+  ctx.restore();
 }
 
 export function render(ctx: CanvasRenderingContext2D, game: Game, cam: Camera): void {
@@ -571,14 +667,16 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, cam: Camera): 
     drawBase(ctx, t, game.selected.has(t.id));
   }
 
+  drawPathfinding(ctx, game);
+
   for (const s of game.soldiers) {
-    if (s.state !== "march") {
+    if (s.state !== "march" && s.state !== "strike") {
       if (s.kind === "gunner") drawBowmanUnit(ctx, s, soldierPicked(game, s), game);
       else drawSpearman(ctx, s, soldierPicked(game, s), game);
     }
   }
   for (const s of game.soldiers) {
-    if (s.state === "march") {
+    if (s.state === "march" || s.state === "strike") {
       if (s.kind === "gunner") drawBowmanUnit(ctx, s, soldierPicked(game, s), game);
       else drawSpearman(ctx, s, soldierPicked(game, s), game);
     }

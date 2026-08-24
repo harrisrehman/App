@@ -14,14 +14,6 @@
       html, body { margin: 0; background: #c9a56a; color: #3b2416; font-family: Palatino Linotype, Palatino, serif; }
       #version { display: block; font-weight: 700; }
       body.menu #game, body.menu #hud { display: none !important; }
-      #filters .filter-btn {
-        width: 40px !important;
-        min-width: 40px !important;
-        max-width: 40px !important;
-        height: 40px !important;
-        flex: 0 0 40px !important;
-        padding: 0 !important;
-      }
       #menu {
         position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 40;
         display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -35,11 +27,21 @@
       <div class="menu-veil" aria-hidden="true"></div>
       <div class="menu-stars" aria-hidden="true"></div>
       <div class="menu-frame">
+        <div class="menu-ornament" aria-hidden="true">
+          <span class="orn-c tl"></span>
+          <span class="orn-c tr"></span>
+          <span class="orn-c bl"></span>
+          <span class="orn-c br"></span>
+          <span class="orn-m n"></span>
+          <span class="orn-m e"></span>
+          <span class="orn-m s"></span>
+          <span class="orn-m w"></span>
+        </div>
         <div class="menu-mark" aria-hidden="true"></div>
         <p class="menu-kicker">Swords · Horses · Kingdoms</p>
         <h1>FATH</h1>
         <p class="menu-tag">Rise. Build. Conquer.</p>
-        <p id="menu-ver">v0.5.95</p>
+        <p id="menu-ver">v0.5.133</p>
         <div id="menu-home">
           <button id="start-btn" type="button">Start</button>
         </div>
@@ -68,10 +70,11 @@
       <div class="top">
         <div class="brand">
           <span id="title">FATH</span>
-          <span id="version">v0.5.95</span>
+          <span id="version">v0.5.133</span>
         </div>
         <div class="actions">
           <button id="wall-btn" type="button">Wall</button>
+          <button id="path-btn" type="button" title="Toggle pathfinding debug lines">Paths</button>
         </div>
       </div>
       <div id="toast"></div>

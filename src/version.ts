@@ -7,9 +7,9 @@ export type AppVersion = {
 
 export const APP_VERSION: AppVersion = {
   name: "FATH",
-  version: "0.5.95",
-  build: 1787551545722,
-  apkUrl: "https://github.com/harrisrehman/App/releases/download/v0.5.95/annex-5.95.apk",
+  version: "0.5.133",
+  build: 1787599782980,
+  apkUrl: "https://github.com/harrisrehman/App/releases/download/v0.5.133/annex-5.133.apk",
 };
 
 export const BUNDLED_VERSION: AppVersion = {

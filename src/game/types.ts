@@ -14,7 +14,7 @@ export function isFaction(owner: Owner): owner is Faction {
 
 export type Point = { x: number; y: number };
 
-export type SoldierState = "eject" | "idle" | "gather" | "defend" | "return" | "march";
+export type SoldierState = "eject" | "idle" | "gather" | "defend" | "return" | "march" | "strike";
 export type SoldierKind = "troop" | "gunner";
 export type SendFilter = "all" | "gunner" | "troop";
 export type Difficulty = "easy" | "medium" | "hard";
@@ -45,6 +45,7 @@ export type Soldier = {
   toId: number | null;
   slot: number;
   ejectT: number;
+  strikeT: number;
   fromX: number;
   fromY: number;
   toX: number;
@@ -58,6 +59,8 @@ export type Soldier = {
   aimId: number | null;
   faceX: number;
   faceY: number;
+  avoidId: number | null;
+  avoidSide: number;
 };
 
 export type Shot = {

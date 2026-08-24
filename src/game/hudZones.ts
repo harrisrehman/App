@@ -4,7 +4,7 @@ import type { Point } from "./types";
 
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
 
-/** Reference phones at min zoom; union keeps bases tappable at full zoom-out. */
+/** Reference viewports at min zoom; union keeps bases tappable at full zoom-out. */
 const REF_VIEWPORTS: [number, number][] = [
   [320, 568],
   [360, 640],
@@ -12,14 +12,55 @@ const REF_VIEWPORTS: [number, number][] = [
   [390, 844],
   [412, 915],
   [430, 932],
+  [1280, 720],
+  [1366, 768],
+  [1440, 900],
+  [1920, 1080],
+  [2560, 1440],
 ];
 
-const FILTER_W = 125;
-const FILTER_H = 260;
-const SHOP_W = 220;
-const SHOP_H = 140;
-const TOP_H = 78;
-const TOP_W = 135;
+function hudFootprint(viewW: number): {
+  filterW: number;
+  filterH: number;
+  shopW: number;
+  shopH: number;
+  topH: number;
+  topW: number;
+  btn: number;
+  gap: number;
+  padBottom: number;
+} {
+  if (viewW >= 900) {
+    return { filterW: 210, filterH: 340, shopW: 300, shopH: 170, topH: 92, topW: 170, btn: 56, gap: 10, padBottom: 20 };
+  }
+  return { filterW: 125, filterH: 260, shopW: 220, shopH: 140, topH: 78, topW: 135, btn: 40, gap: 8, padBottom: 16 };
+}
+
+/** Screen Y of bowman button top edge (second row from bottom). */
+function bowmanTopScreenY(h: number, viewW: number): number {
+  const hud = hudFootprint(viewW);
+  const safe = 34;
+  const fromBottom = hud.padBottom + safe + hud.btn + hud.gap + hud.btn;
+  return h - fromBottom;
+}
+
+function bowmanTopWorldY(w: number, h: number): number | null {
+  const cam = fitCamera(w, h);
+  const sy = bowmanTopScreenY(h, w);
+  const worldBottom = cam.oy + WORLD_H * cam.scale;
+  if (sy >= worldBottom) return null;
+  return toWorld(cam, 0, Math.max(cam.oy, sy)).y;
+}
+
+function computeMaxBaseCenterY(): number {
+  let maxY = WORLD_H;
+  for (const [w, h] of REF_VIEWPORTS) {
+    const top = bowmanTopWorldY(w, h);
+    if (top == null) continue;
+    maxY = Math.min(maxY, top);
+  }
+  return maxY;
+}
 
 function toWorld(cam: ReturnType<typeof fitCamera>, sx: number, sy: number): Point {
   return {
@@ -76,9 +117,10 @@ function collectHudRects(): Rect[] {
   const raw: Rect[] = [];
   for (const [w, h] of REF_VIEWPORTS) {
     const cam = fitCamera(w, h);
-    const filter = screenHudOverlap(cam, 0, h - FILTER_H, FILTER_W, h);
-    const shop = screenHudOverlap(cam, w / 2 - SHOP_W / 2, h - SHOP_H, w / 2 + SHOP_W / 2, h);
-    const top = screenHudOverlap(cam, Math.max(0, w - TOP_W), 0, w, TOP_H);
+    const hud = hudFootprint(w);
+    const filter = screenHudOverlap(cam, 0, h - hud.filterH, hud.filterW, h);
+    const shop = screenHudOverlap(cam, w / 2 - hud.shopW / 2, h - hud.shopH, w / 2 + hud.shopW / 2, h);
+    const top = screenHudOverlap(cam, Math.max(0, w - hud.topW), 0, w, hud.topH);
     if (filter) raw.push(filter);
     if (shop) raw.push(shop);
     if (top) raw.push(top);
@@ -92,7 +134,11 @@ export const HUD_EXCLUSION_ZONES: Rect[] = collectHudRects();
 /** Keep base rings outside HUD overlays so taps reach bases at min zoom. */
 export const HUD_BASE_PAD = ringRadius(BASE_RADIUS) + 14;
 
+/** No base center below bowman button top (full map width). */
+export const HUD_MAX_BASE_CENTER_Y = computeMaxBaseCenterY() - HUD_BASE_PAD;
+
 export function pointInHudZone(p: Point, pad = HUD_BASE_PAD): boolean {
+  if (p.y > HUD_MAX_BASE_CENTER_Y) return true;
   for (const r of HUD_EXCLUSION_ZONES) {
     if (p.x >= r.x0 - pad && p.x <= r.x1 + pad && p.y >= r.y0 - pad && p.y <= r.y1 + pad) {
       return true;
@@ -102,6 +148,7 @@ export function pointInHudZone(p: Point, pad = HUD_BASE_PAD): boolean {
 }
 
 export function pushPointFromHudZones(p: Point, pad = HUD_BASE_PAD): void {
+  if (p.y > HUD_MAX_BASE_CENTER_Y) p.y = HUD_MAX_BASE_CENTER_Y;
   for (const r of HUD_EXCLUSION_ZONES) {
     const left = r.x0 - pad;
     const right = r.x1 + pad;

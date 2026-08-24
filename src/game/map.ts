@@ -3,6 +3,7 @@ import {
   BASE_COUNT_MIN,
   BASE_GAP,
   BASE_RADIUS,
+  MAP_EDGE_PAD,
   NEUTRAL_TROOPS,
   RING_GAP,
   START_MIN_DIST,
@@ -87,50 +88,163 @@ function clearHudOverlap(list: Territory[]): void {
   }
 }
 
-function tryPlace(rng: () => number, n: number, gap: number): Point[] {
-  const { x0, y0, w, h } = inBounds();
-  const pts: Point[] = [];
-  const quads = [
-    [0, 0],
-    [1, 0],
-    [0, 1],
-    [1, 1],
-  ];
-  for (let i = quads.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [quads[i], quads[j]] = [quads[j], quads[i]];
-  }
-  for (const [qx, qy] of quads) {
-    if (pts.length >= n) break;
-    let placed: Point | null = null;
-    for (let s = 0; s < 40; s++) {
-      const p = randPoint(rng, x0 + qx * w * 0.5, y0 + qy * h * 0.5, w * 0.5, h * 0.5);
-      if (inUiZone(p)) continue;
-      if (pts.length === 0 || minDist(p, pts) >= gap) {
-        placed = p;
-        break;
+function valueNoise(x: number, y: number, seed: number): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const tx = x - x0;
+  const ty = y - y0;
+  const a = hash2(x0, y0, seed);
+  const b = hash2(x0 + 1, y0, seed);
+  const c = hash2(x0, y0 + 1, seed);
+  const d = hash2(x0 + 1, y0 + 1, seed);
+  const ux = tx * tx * (3 - 2 * tx);
+  const uy = ty * ty * (3 - 2 * ty);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+function hash2(x: number, y: number, seed: number): number {
+  let h = seed + x * 374761393 + y * 668265263;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function fertility(p: Point, seed: number): number {
+  const n1 = valueNoise(p.x * 0.0021, p.y * 0.0021, seed);
+  const n2 = valueNoise(p.x * 0.0054 + 90, p.y * 0.0054 - 40, seed + 17);
+  return n1 * 0.62 + n2 * 0.38;
+}
+
+function localGap(p: Point, baseGap: number, seed: number): number {
+  const n = valueNoise(p.x * 0.0034 + seed * 0.01, p.y * 0.0034, seed + 3);
+  return baseGap * (0.76 + n * 0.48);
+}
+
+function pickSpread(candidates: Point[], rng: () => number, n: number): Point[] {
+  if (candidates.length <= n) return candidates.slice();
+  const picked = [candidates[Math.floor(rng() * candidates.length)]];
+  while (picked.length < n) {
+    let best = candidates[0];
+    let bestScore = -1;
+    for (const c of candidates) {
+      if (picked.includes(c)) continue;
+      let score = Infinity;
+      for (const q of picked) score = Math.min(score, dist(c, q));
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
       }
     }
-    if (placed) pts.push(placed);
+    picked.push(best);
+  }
+  return picked;
+}
+
+function poissonCenters(rng: () => number, n: number, gap: number, seed: number): Point[] {
+  const { x0, y0, w, h } = inBounds();
+  const edge = ringRadius(BASE_RADIUS) + MAP_EDGE_PAD;
+  const minX = x0 + edge;
+  const minY = y0 + edge;
+  const maxX = x0 + w - edge;
+  const maxY = y0 + h - edge;
+  if (maxX <= minX || maxY <= minY) return [];
+
+  const cell = gap / Math.SQRT2;
+  const cols = Math.max(1, Math.ceil((maxX - minX) / cell));
+  const rows = Math.max(1, Math.ceil((maxY - minY) / cell));
+  const grid: (Point | null)[][] = Array.from({ length: cols }, () => Array.from({ length: rows }, () => null));
+
+  const gridAt = (p: Point): { gx: number; gy: number } => ({
+    gx: Math.min(cols - 1, Math.max(0, Math.floor((p.x - minX) / cell))),
+    gy: Math.min(rows - 1, Math.max(0, Math.floor((p.y - minY) / cell))),
+  });
+
+  const farEnough = (p: Point): boolean => {
+    if (inUiZone(p)) return false;
+    if (fertility(p, seed) < 0.24) return false;
+    const { gx, gy } = gridAt(p);
+    const need = localGap(p, gap, seed);
+    for (let ix = Math.max(0, gx - 2); ix <= Math.min(cols - 1, gx + 2); ix++) {
+      for (let iy = Math.max(0, gy - 2); iy <= Math.min(rows - 1, gy + 2); iy++) {
+        const q = grid[ix][iy];
+        if (!q) continue;
+        const sep = (localGap(p, gap, seed) + localGap(q, gap, seed)) * 0.5;
+        if (dist(p, q) < sep) return false;
+      }
+    }
+    return true;
+  };
+
+  const pts: Point[] = [];
+  const active: Point[] = [];
+  for (let attempt = 0; attempt < 48 && pts.length === 0; attempt++) {
+    const p = {
+      x: minX + rng() * (maxX - minX),
+      y: minY + rng() * (maxY - minY),
+    };
+    if (!farEnough(p)) continue;
+    pts.push(p);
+    active.push(p);
+    const g = gridAt(p);
+    grid[g.gx][g.gy] = p;
+  }
+  if (pts.length === 0) return [];
+
+  let tries = 0;
+  while (active.length > 0 && pts.length < n * 8 && tries < 12000) {
+    tries++;
+    const idx = Math.floor(rng() * active.length);
+    const center = active[idx];
+    const need = localGap(center, gap, seed);
+    let placed = false;
+    for (let k = 0; k < 14; k++) {
+      const a = rng() * Math.PI * 2;
+      const r = need * (0.95 + rng() * 1.05);
+      const p = { x: center.x + Math.cos(a) * r, y: center.y + Math.sin(a) * r };
+      if (p.x < minX || p.x > maxX || p.y < minY || p.y > maxY) continue;
+      if (!farEnough(p)) continue;
+      pts.push(p);
+      active.push(p);
+      const g = gridAt(p);
+      grid[g.gx][g.gy] = p;
+      placed = true;
+      break;
+    }
+    if (!placed) active.splice(idx, 1);
   }
 
+  return pickSpread(pts, rng, n);
+}
+
+function tryPlace(rng: () => number, n: number, gap: number, seed: number): Point[] {
+  const pts = poissonCenters(rng, n, gap, seed);
+  if (pts.length >= n) return pts.slice(0, n);
+
+  const { x0, y0, w, h } = inBounds();
   for (let i = 0; i < n * 220 && pts.length < n; i++) {
     const p = randPoint(rng, x0, y0, w, h);
     if (inUiZone(p)) continue;
-    if (minDist(p, pts) >= gap) pts.push(p);
+    if (fertility(p, seed) < 0.2) continue;
+    if (minDist(p, pts) >= gap * 0.82) pts.push(p);
   }
   return pts;
 }
 
-function placeCenters(rng: () => number, n: number): Point[] {
+function placeCenters(rng: () => number, n: number, seed: number): Point[] {
   let gap = MIN_GAP;
   for (let pass = 0; pass < 8; pass++) {
-    const pts = tryPlace(rng, n, gap);
-    if (pts.length >= n) return pts.slice(0, n);
+    const pts = tryPlace(rng, n, gap, seed);
+    if (pts.length >= n) return jitterCenters(pts.slice(0, n), rng);
     gap = Math.max(GAP_FLOOR, gap - 6);
   }
-  const packed = tryPlace(rng, n, GAP_FLOOR);
-  return packed.length >= 2 ? packed : tryPlace(rng, Math.max(2, n), GAP_FLOOR);
+  const packed = tryPlace(rng, n, GAP_FLOOR, seed);
+  return jitterCenters(packed.length >= 2 ? packed : tryPlace(rng, Math.max(2, n), GAP_FLOOR, seed), rng);
+}
+
+function jitterCenters(pts: Point[], rng: () => number): Point[] {
+  return pts.map((p) => ({
+    x: p.x + (rng() - 0.5) * 10,
+    y: p.y + (rng() - 0.5) * 10,
+  }));
 }
 
 
@@ -214,8 +328,8 @@ function pickStarts(centers: Point[], rng: () => number, count: number): number[
 }
 
 function baseCountRange(difficulty: Difficulty): { min: number; max: number } {
-  if (difficulty === "easy") return { min: 8, max: 10 };
-  if (difficulty === "hard") return { min: 16, max: 20 };
+  if (difficulty === "easy") return { min: 12, max: 16 };
+  if (difficulty === "hard") return { min: 24, max: 30 };
   return { min: BASE_COUNT_MIN, max: BASE_COUNT_MAX };
 }
 
@@ -223,7 +337,7 @@ export function createMap(seed = 20260815, bots = 1, difficulty: Difficulty = "m
   const rng = mulberry32(seed);
   const { min, max } = baseCountRange(difficulty);
   const n = randInt(rng, min, max);
-  const centers = placeCenters(rng, n);
+  const centers = placeCenters(rng, n, seed);
 
   const territories: Territory[] = centers.map((c, id) => {
     const t: Territory = {

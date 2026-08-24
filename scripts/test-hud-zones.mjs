@@ -1,11 +1,13 @@
-const WORLD_W = 1000;
-const WORLD_H = 1600;
-const BASE_RADIUS = 40;
-const PERIMETER_PAD = 22;
+const WORLD_W = 1920;
+const WORLD_H = 1080;
+const BASE_RADIUS = 32;
+const PERIMETER_PAD = 17.6;
 
 function ringRadius(baseRadius) {
   return (baseRadius + PERIMETER_PAD) * 1.25;
 }
+
+const HUD_BASE_PAD = ringRadius(BASE_RADIUS) + 14;
 
 const REF_VIEWPORTS = [
   [320, 568],
@@ -14,15 +16,43 @@ const REF_VIEWPORTS = [
   [390, 844],
   [412, 915],
   [430, 932],
+  [1280, 720],
+  [1366, 768],
+  [1440, 900],
+  [1920, 1080],
+  [2560, 1440],
 ];
 
-const FILTER_W = 125;
-const FILTER_H = 260;
-const SHOP_W = 220;
-const SHOP_H = 140;
-const TOP_H = 78;
-const TOP_W = 135;
-const HUD_BASE_PAD = ringRadius(BASE_RADIUS) + 14;
+function hudFootprint(viewW) {
+  if (viewW >= 900) {
+    return { filterW: 210, filterH: 340, shopW: 300, shopH: 170, topH: 92, topW: 170, btn: 56, gap: 10, padBottom: 20 };
+  }
+  return { filterW: 125, filterH: 260, shopW: 220, shopH: 140, topH: 78, topW: 135, btn: 40, gap: 8, padBottom: 16 };
+}
+
+function bowmanTopScreenY(h, viewW) {
+  const hud = hudFootprint(viewW);
+  const safe = 34;
+  return h - (hud.padBottom + safe + hud.btn + hud.gap + hud.btn);
+}
+
+function bowmanTopWorldY(w, h) {
+  const cam = fitCamera(w, h);
+  const sy = bowmanTopScreenY(h, w);
+  const worldBottom = cam.oy + WORLD_H * cam.scale;
+  if (sy >= worldBottom) return null;
+  return toWorld(cam, 0, Math.max(cam.oy, sy)).y;
+}
+
+function computeMaxBaseCenterY() {
+  let maxY = WORLD_H;
+  for (const [w, h] of REF_VIEWPORTS) {
+    const top = bowmanTopWorldY(w, h);
+    if (top == null) continue;
+    maxY = Math.min(maxY, top);
+  }
+  return maxY;
+}
 
 function fitCamera(w, h) {
   const scale = Math.min(w / WORLD_W, h / WORLD_H);
@@ -39,6 +69,8 @@ function fitCamera(w, h) {
 function toWorld(cam, sx, sy) {
   return { x: (sx - cam.ox) / cam.scale, y: (sy - cam.oy) / cam.scale };
 }
+
+const HUD_MAX_BASE_CENTER_Y = computeMaxBaseCenterY() - HUD_BASE_PAD;
 
 function clipRect(x0, y0, x1, y1) {
   const r = {
@@ -65,9 +97,10 @@ function collectHudRects() {
   const raw = [];
   for (const [w, h] of REF_VIEWPORTS) {
     const cam = fitCamera(w, h);
-    const filter = screenHudOverlap(cam, w, h, 0, h - FILTER_H, FILTER_W, h);
-    const shop = screenHudOverlap(cam, w, h, w / 2 - SHOP_W / 2, h - SHOP_H, w / 2 + SHOP_W / 2, h);
-    const top = screenHudOverlap(cam, w, h, Math.max(0, w - TOP_W), 0, w, TOP_H);
+    const hud = hudFootprint(w);
+    const filter = screenHudOverlap(cam, w, h, 0, h - hud.filterH, hud.filterW, h);
+    const shop = screenHudOverlap(cam, w, h, w / 2 - hud.shopW / 2, h - hud.shopH, w / 2 + hud.shopW / 2, h);
+    const top = screenHudOverlap(cam, w, h, Math.max(0, w - hud.topW), 0, w, hud.topH);
     if (filter) raw.push(filter);
     if (shop) raw.push(shop);
     if (top) raw.push(top);
@@ -76,6 +109,7 @@ function collectHudRects() {
 }
 
 function pointInHudZone(p, pad = HUD_BASE_PAD, zones = collectHudRects()) {
+  if (p.y > HUD_MAX_BASE_CENTER_Y) return true;
   for (const r of zones) {
     if (p.x >= r.x0 - pad && p.x <= r.x1 + pad && p.y >= r.y0 - pad && p.y <= r.y1 + pad) {
       return true;
@@ -95,7 +129,9 @@ for (const r of zones) {
   assert(r.x0 >= 0 && r.y0 >= 0 && r.x1 <= WORLD_W && r.y1 <= WORLD_H, "zone out of world bounds");
 }
 
-assert(pointInHudZone({ x: 50, y: 1550 }), "bottom-left filter should block");
-assert(!pointInHudZone({ x: 500, y: 800 }), "map center should stay clear");
+assert(pointInHudZone({ x: 50, y: 1030 }), "bottom-left filter should block");
+assert(pointInHudZone({ x: 960, y: 950 }), "below bowman line should block");
+assert(!pointInHudZone({ x: 960, y: 540 }), "map center should stay clear");
+assert(!pointInHudZone({ x: 960, y: HUD_MAX_BASE_CENTER_Y - 1 }), "just above bowman line ok");
 
 console.log("hud zone tests passed");

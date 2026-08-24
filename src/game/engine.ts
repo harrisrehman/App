@@ -1,9 +1,16 @@
 import {
   ARMY_SPEED,
+  BASE_ART_FACTOR,
   FIGHT_RADIUS,
   POP_CAP,
   POP_LIFE,
+  RELAX_ITERS,
+  SEPARATION_W,
+  SOLDIER_BODY_GAP,
   SOLDIER_GAP,
+  SPEAR_BASE_PAD,
+  SPEAR_STRIKE,
+  SOLDIER_BASE_PAD,
   START_TROOPS,
   SPAWN_INTERVAL,
   DEFENSE_COST,
@@ -13,9 +20,15 @@ import {
   GUNNER_BARREL,
   GUNNER_ORBIT,
   GUNNER_STEER,
+  MIN_BASE_RIM,
+  MIN_WALL_LEN,
+  NEAR_BASE_DIST,
+  PICK_RADIUS_GUNNER,
+  PICK_RADIUS_TROOP,
   WALL_BASE_PAD,
   WALL_LEASH,
   WALL_SENSE,
+  WORLD_SCALE,
   ringRadius,
   rules,
 } from "./config";
@@ -23,6 +36,7 @@ import {
   behindSign,
   closePath,
   dist,
+  distToSeg,
   isClosedLasso,
   nearPoly,
   offsetPath,
@@ -32,6 +46,14 @@ import {
   wallSpots,
 } from "./geo";
 import { applyShape, createMap, ownerShape } from "./map";
+import {
+  buildBaseFlowField,
+  buildDirectFlowField,
+  FLOW_CELL,
+  sampleFlow,
+  type FlowField,
+} from "./flowfield";
+import { SoldierGrid } from "./grid";
 import { mulberry32 } from "./rng";
 import {
   isBot,
@@ -58,6 +80,46 @@ export function reachedBase(x: number, y: number, dest: Territory): boolean {
   return pointInPoly(x, y, dest.poly);
 }
 
+export function baseStrikeRange(dest: Territory): number {
+  return dest.radius + SPEAR_BASE_PAD;
+}
+
+export function atBaseStrike(x: number, y: number, dest: Territory): boolean {
+  return dist({ x, y }, dest.center) <= baseStrikeRange(dest);
+}
+
+export function onBaseFootprint(p: Point, t: Territory, pad = SOLDIER_BASE_PAD): boolean {
+  if (pointInPoly(p.x, p.y, t.poly)) return true;
+  return nearPoly(p, t.poly, pad);
+}
+
+export function baseFootprintClearR(t: Territory, pad = SOLDIER_BASE_PAD): number {
+  let ext = t.radius;
+  for (const p of t.poly) ext = Math.max(ext, dist(p, t.center));
+  return ext + pad + 2;
+}
+
+/** March/return may enter dest home footprint inside strike approach band. */
+export function canApproachDestBase(p: Point, t: Territory): boolean {
+  if (atBaseStrike(p.x, p.y, t)) return true;
+  return dist(p, t.center) <= baseStrikeRange(t) + SOLDIER_BASE_PAD;
+}
+
+export function baseApproachPoint(from: Point, dest: Territory): Point {
+  const dx = from.x - dest.center.x;
+  const dy = from.y - dest.center.y;
+  const d = Math.hypot(dx, dy) || 1;
+  const reach = baseStrikeRange(dest);
+  return {
+    x: dest.center.x + (dx / d) * reach,
+    y: dest.center.y + (dy / d) * reach,
+  };
+}
+
+function away(s: Soldier): boolean {
+  return s.state === "march" || s.state === "strike";
+}
+
 export function applyArrival(dest: Territory, army: Army): void {
   if (dest.owner === army.owner) {
     dest.troops += army.count;
@@ -74,6 +136,9 @@ export function applyArrival(dest: Territory, army: Army): void {
 let nextSoldierId = 1;
 let nextWallId = 1;
 
+/** Shared stand-in so per-frame lookups never allocate a throwaway Set. */
+const NO_DEAD: ReadonlySet<number> = new Set<number>();
+
 function easeOutCubic(t: number): number {
   return 1 - (1 - t) ** 3;
 }
@@ -84,15 +149,55 @@ function spinPoly(poly: Point[], angle: number): Point[] {
   return poly.map((p) => ({ x: p.x * c - p.y * s, y: p.x * s + p.y * c }));
 }
 
+export function soldierRestInnerR(base: Territory): number {
+  const logicalRim = Math.max(base.radius, MIN_BASE_RIM) + 8 * WORLD_SCALE;
+  const visualClear =
+    (base.radius * BASE_ART_FACTOR) / 2 + SOLDIER_BODY_GAP / 2 + 2 * WORLD_SCALE;
+  return Math.min(ringRadius(base.radius) - 4 * WORLD_SCALE, Math.max(logicalRim, visualClear));
+}
+
+function restMinSep(): number {
+  return SOLDIER_BODY_GAP + 0.5 * WORLD_SCALE;
+}
+
+/** Spiral search for a garrison slot that clears bodies and the base art. */
+export function findClearRest(base: Territory, taken: Point[], hint: Point): Point {
+  const inner = soldierRestInnerR(base);
+  const maxR = ringRadius(base.radius) + SOLDIER_GAP;
+  const minSep = restMinSep();
+  const hintAng = Math.atan2(hint.y - base.center.y, hint.x - base.center.x);
+  for (let ring = 0; ring < 28; ring++) {
+    const r = inner + ring * (minSep * 0.55);
+    if (r > maxR) break;
+    for (let i = 0; i < 18; i++) {
+      const a = hintAng + (i / 18) * Math.PI * 2;
+      const p = { x: base.center.x + Math.cos(a) * r, y: base.center.y + Math.sin(a) * r };
+      if (onBaseFootprint(p, base)) continue;
+      let ok = true;
+      for (const t of taken) {
+        if (dist(p, t) < minSep) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return p;
+    }
+  }
+  const dx = hint.x - base.center.x;
+  const dy = hint.y - base.center.y;
+  const d = Math.hypot(dx, dy) || 1;
+  return { x: base.center.x + (dx / d) * maxR, y: base.center.y + (dy / d) * maxR };
+}
+
 function scatterRest(base: Territory, taken: Point[], rng: () => number): Point {
-  const rim = Math.max(base.radius, 22);
-  const inner = Math.min(ringRadius(base.radius) - 4, rim + 8);
+  const inner = soldierRestInnerR(base);
   const area = (taken.length + 1) * SOLDIER_GAP * SOLDIER_GAP;
   const inner2 = inner * inner;
   let best = { x: base.center.x + inner, y: base.center.y };
   let bestD = -1;
+  const minSep = restMinSep();
   for (let grow = 0; grow < 8; grow++) {
-    const outer = Math.max(inner + 12, Math.sqrt(inner2 + area / Math.PI)) + grow * SOLDIER_GAP;
+    const outer = Math.max(inner + 12 * WORLD_SCALE, Math.sqrt(inner2 + area / Math.PI)) + grow * SOLDIER_GAP;
     const outer2 = outer * outer;
     for (let i = 0; i < 28; i++) {
       const a = rng() * Math.PI * 2;
@@ -100,14 +205,14 @@ function scatterRest(base: Territory, taken: Point[], rng: () => number): Point 
       const p = { x: base.center.x + Math.cos(a) * r, y: base.center.y + Math.sin(a) * r };
       let minD = 9999;
       for (const t of taken) minD = Math.min(minD, dist(p, t));
-      if (minD >= SOLDIER_GAP) return p;
+      if (minD >= minSep) return p;
       if (minD > bestD) {
         bestD = minD;
         best = p;
       }
     }
   }
-  return best;
+  return findClearRest(base, taken, best);
 }
 
 function ejectPath(
@@ -119,7 +224,7 @@ function ejectPath(
   const dx = to.x - base.center.x;
   const dy = to.y - base.center.y;
   const d = Math.hypot(dx, dy) || 1;
-  const rim = Math.max(base.radius, 22) * 0.88;
+  const rim = Math.max(base.radius, MIN_BASE_RIM) * 0.88;
   return {
     from: { x: base.center.x + (dx / d) * rim, y: base.center.y + (dy / d) * rim },
     to,
@@ -140,6 +245,7 @@ export class Game {
   strokeFade = 0;
   stroking = false;
   wallMode = false;
+  showPathfinding = false;
   bots = 1;
   winner: Winner = null;
   finger: { x: number; y: number } | null = null;
@@ -148,12 +254,29 @@ export class Game {
   filterTap = 0;
   difficulty: Difficulty = "medium";
   rng: () => number;
+  private flowCache = new Map<number, FlowField>();
+  private staleFlow = new Map<number, FlowField>();
+  private flowBudget = 1;
+  private grid = new SoldierGrid();
+  private gridCount = -1;
+  private clearRCache: number[] = [];
+  private nearSep: number[] = [];
+  private nearRelax: number[] = [];
+  private nearClash: number[] = [];
+  private nearFoe: number[] = [];
+  private nearScan: number[] = [];
+  private navPt: Point = { x: 0, y: 0 };
+  private targetPt: Point = { x: 0, y: 0 };
+  private pushPt: Point = { x: 0, y: 0 };
+  private sepX = 0;
+  private sepY = 0;
 
   constructor(seed = Date.now(), bots = 1, difficulty: Difficulty = "medium") {
     this.bots = Math.max(1, Math.min(4, bots));
     this.difficulty = difficulty;
     this.rng = mulberry32(seed);
     this.territories = createMap(seed, this.bots, this.difficulty);
+    this.refreshClearR();
     this.seedOwned();
   }
 
@@ -178,6 +301,11 @@ export class Game {
     this.clock = 0;
     this.sendFilter = "all";
     this.filterTap = 0;
+    this.flowCache.clear();
+    this.staleFlow.clear();
+    this.clearRCache = [];
+    this.refreshClearR();
+    this.gridCount = -1;
     nextSoldierId = 1;
     nextWallId = 1;
     this.seedOwned();
@@ -191,7 +319,7 @@ export class Game {
   }
 
   garrison(id: number): Soldier[] {
-    return this.soldiers.filter((s) => s.homeId === id && s.state !== "march");
+    return this.soldiers.filter((s) => s.homeId === id && !away(s));
   }
 
   freeGarrison(id: number): Soldier[] {
@@ -228,7 +356,7 @@ export class Game {
   }
 
   matchingFree(s: Soldier, filter: SendFilter = this.sendFilter): boolean {
-    return s.owner === "player" && s.state !== "march" && s.wallId == null && this.matchesFilter(s, filter);
+    return s.owner === "player" && !away(s) && s.wallId == null && this.matchesFilter(s, filter);
   }
 
   pickUnits(units: Soldier[]): number {
@@ -244,7 +372,7 @@ export class Game {
     const seen = new Set<number>();
     const out: Soldier[] = [];
     const add = (s: Soldier | undefined): void => {
-      if (!s || seen.has(s.id) || s.state === "march" || s.owner !== "player") return;
+      if (!s || seen.has(s.id) || away(s) || s.owner !== "player") return;
       if (!this.matchesFilter(s, filter)) return;
       if (s.wallId != null && filter === "gunner") return;
       if (s.wallId != null && filter === "troop" && !this.picked.has(s.id)) return;
@@ -268,7 +396,7 @@ export class Game {
     else this.clearSelection();
     let n = 0;
     for (const s of this.soldiers) {
-      if (s.owner !== "player" || s.state === "march") continue;
+      if (s.owner !== "player" || away(s)) continue;
       if (filter === "all" || this.matchingFree(s, filter)) n += 1;
     }
     if (repeat) return n;
@@ -295,9 +423,9 @@ export class Game {
   pickNear(x: number, y: number): boolean {
     const hit: Soldier[] = [];
     for (const s of this.soldiers) {
-      if (s.owner !== "player" || s.state === "march") continue;
+      if (s.owner !== "player" || away(s)) continue;
       if (!this.matchesFilter(s)) continue;
-      const r = s.kind === "gunner" ? 28 : 20;
+      const r = s.kind === "gunner" ? PICK_RADIUS_GUNNER : PICK_RADIUS_TROOP;
       if (dist({ x, y }, { x: s.x, y: s.y }) <= r) hit.push(s);
     }
     if (hit.length === 0) return false;
@@ -341,7 +469,7 @@ export class Game {
         if (this.sendPool(t.id).length > 0) this.selected.add(t.id);
       }
       for (const s of this.soldiers) {
-        if (s.owner !== "player" || s.wallId == null || s.state === "march") continue;
+        if (s.owner !== "player" || s.wallId == null || away(s)) continue;
         this.picked.add(s.id);
       }
       return;
@@ -366,7 +494,7 @@ export class Game {
     if (this.winner) return false;
     const t = this.territories[id];
     if (!t || t.owner !== owner) return false;
-    const pool = this.freeGarrison(id).filter((s) => s.state !== "march");
+    const pool = this.freeGarrison(id).filter((s) => !away(s));
     if (pool.length < DEFENSE_COST) return false;
     const ids = new Set(pool.slice(0, DEFENSE_COST).map((s) => s.id));
     this.soldiers = this.soldiers.filter((s) => !ids.has(s.id));
@@ -401,7 +529,7 @@ export class Game {
     for (const id of this.picked) {
       if (seen.has(id)) continue;
       const s = this.soldiers.find((x) => x.id === id);
-      if (!s || s.state === "march" || s.owner !== "player" || s.kind === "gunner") continue;
+      if (!s || away(s) || s.owner !== "player" || s.kind === "gunner") continue;
       seen.add(id);
       n += 1;
     }
@@ -415,7 +543,7 @@ export class Game {
   incoming(id: number, owner: Owner): number {
     let n = 0;
     for (const s of this.soldiers) {
-      if (s.state === "march" && s.toId === id && s.owner === owner) n += 1;
+      if (away(s) && s.toId === id && s.owner === owner) n += 1;
     }
     return n;
   }
@@ -423,7 +551,7 @@ export class Game {
   incomingElse(id: number, owner: Owner): number {
     let n = 0;
     for (const s of this.soldiers) {
-      if (s.state === "march" && s.toId === id && s.owner !== owner) n += 1;
+      if (away(s) && s.toId === id && s.owner !== owner) n += 1;
     }
     return n;
   }
@@ -439,12 +567,27 @@ export class Game {
     if (pool.length < 1) return false;
 
     for (const s of pool) {
-      s.state = "march";
-      s.toId = toId;
-      this.faceToward(s, to.center.x, to.center.y);
+      this.launchMarch(s, toId);
     }
     this.syncTroops();
     return true;
+  }
+
+  private launchMarch(s: Soldier, toId: number): void {
+    const to = this.territories[toId];
+    if (!to) return;
+    s.wallId = null;
+    s.state = "march";
+    s.toId = toId;
+    s.strikeT = 0;
+    s.aimId = null;
+    const home = this.territories[s.homeId];
+    if (home && toId !== s.homeId && onBaseFootprint(s, home)) {
+      const nudged = this.pushOffBases({ x: s.x, y: s.y }, toId, s.homeId);
+      s.x = nudged.x;
+      s.y = nudged.y;
+    }
+    this.faceToward(s, to.center.x, to.center.y);
   }
 
   beginStroke(p: Point): void {
@@ -515,7 +658,7 @@ export class Game {
 
   formWall(path: Point[]): boolean {
     if (this.winner) return false;
-    if (pathLength(path) < 28) return false;
+    if (pathLength(path) < MIN_WALL_LEN) return false;
     const pool = this.wallPool();
     if (pool.length < 1) return false;
     const from = {
@@ -560,7 +703,7 @@ export class Game {
     }
     for (const sid of [...this.picked]) {
       const s = this.soldiers.find((x) => x.id === sid);
-      if (!s || s.state === "march") this.picked.delete(sid);
+      if (!s || away(s)) this.picked.delete(sid);
     }
     this.pruneWalls();
     return sent;
@@ -583,18 +726,27 @@ export class Game {
     }
 
     this.clock += dt;
+    this.flowBudget = 1;
+    this.refreshClearR();
+    this.refreshGrid();
     this.assignDefense();
     this.assignGunnerAims();
     this.guideWalls();
     for (const s of this.soldiers) this.stepSoldier(s, dt);
+    this.relaxOverlaps(dt);
 
     const dead = new Set<number>();
     this.stepShots(dt, dead);
     this.clash(dead);
+    this.resolveStrikes(dead);
     for (const s of this.soldiers) {
-      if (s.state !== "march" || s.toId === null || dead.has(s.id)) continue;
+      if (dead.has(s.id)) continue;
+      if (s.state === "strike") continue;
+      if (s.state !== "march" || s.toId === null) continue;
       const dest = this.territories[s.toId];
-      if (!reachedBase(s.x, s.y, dest)) continue;
+      if (!dest) continue;
+      if (!atBaseStrike(s.x, s.y, dest)) continue;
+      if (dest.owner !== s.owner) continue;
       const keep = this.arrive(s, dest, dead);
       if (!keep) dead.add(s.id);
     }
@@ -610,16 +762,26 @@ export class Game {
   private clash(dead: Set<number>): void {
     const live = this.soldiers;
     const r2 = FIGHT_RADIUS * FIGHT_RADIUS;
+    this.refreshGrid();
     for (let i = 0; i < live.length; i++) {
       const a = live[i];
       if (dead.has(a.id)) continue;
-      for (let j = i + 1; j < live.length; j++) {
+      if (!this.canClash(a)) continue;
+      const n = this.grid.queryInto(a.x, a.y, FIGHT_RADIUS, this.nearClash);
+      for (let k = 0; k < n; k++) {
+        const j = this.nearClash[k];
+        if (j <= i) continue;
         const b = live[j];
-        if (dead.has(b.id) || a.owner === b.owner) continue;
-        if (!this.canClash(a) || !this.canClash(b)) continue;
+        if (!b || dead.has(b.id) || a.owner === b.owner) continue;
+        if (!this.canClash(b)) continue;
         const dx = a.x - b.x;
         const dy = a.y - b.y;
         if (dx * dx + dy * dy > r2) continue;
+        if (a.kind === "troop" || b.kind === "troop") {
+          if (a.kind === "troop") this.beginStrike(a, b.x, b.y, b.id);
+          if (b.kind === "troop") this.beginStrike(b, a.x, a.y, a.id);
+          continue;
+        }
         a.hp -= 1;
         b.hp -= 1;
         this.addPop((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
@@ -628,6 +790,69 @@ export class Game {
         if (a.hp <= 0) break;
       }
     }
+  }
+
+  private beginStrike(s: Soldier, x: number, y: number, aimId: number | null): void {
+    if (s.kind !== "troop") return;
+    if (s.state === "eject" || s.state === "strike") return;
+    this.faceToward(s, x, y);
+    s.state = "strike";
+    s.strikeT = 0;
+    s.aimId = aimId;
+  }
+
+  private holdForBaseStrike(s: Soldier, dest: Territory): boolean {
+    if (s.kind !== "troop" || dest.owner === s.owner) return false;
+    if (!atBaseStrike(s.x, s.y, dest)) return false;
+    this.faceToward(s, dest.center.x, dest.center.y);
+    if (s.state !== "strike") {
+      s.state = "strike";
+      s.strikeT = 0;
+    }
+    s.aimId = null;
+    return true;
+  }
+
+  private resolveStrikes(dead: Set<number>): void {
+    const finishing = this.soldiers.filter((s) => s.state === "strike" && s.strikeT >= 1);
+    for (const s of finishing) this.landSpear(s, dead);
+    for (const s of finishing) {
+      this.addPop(s.x, s.y);
+      dead.add(s.id);
+    }
+  }
+
+  private landSpear(s: Soldier, dead: Set<number>): void {
+    const dest = s.toId != null ? this.territories[s.toId] : undefined;
+    if (dest && dest.owner !== s.owner && (s.aimId == null || atBaseStrike(s.x, s.y, dest))) {
+      dest.health -= 1;
+      if (dest.health <= 0) this.takeBase(dest, s.owner, dead);
+      return;
+    }
+    let foe =
+      s.aimId != null ? (this.soldiers.find((o) => o.id === s.aimId && o.owner !== s.owner) ?? null) : null;
+    if (!foe || dead.has(foe.id) || foe.id === s.id) {
+      foe = this.nearestFoe(s, FIGHT_RADIUS * 1.5, dead);
+    }
+    if (foe && !dead.has(foe.id)) this.hitSoldier(foe, dead);
+  }
+
+  private nearestFoe(s: Soldier, reach: number, dead: ReadonlySet<number>): Soldier | null {
+    let best: Soldier | null = null;
+    let bestD2 = reach * reach;
+    const grid = this.ensureGrid();
+    const n = grid.queryInto(s.x, s.y, reach, this.nearFoe);
+    for (let i = 0; i < n; i++) {
+      const o = this.soldiers[this.nearFoe[i]];
+      if (!o || o.id === s.id || o.owner === s.owner || dead.has(o.id)) continue;
+      const dx = o.x - s.x;
+      const dy = o.y - s.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > bestD2) continue;
+      bestD2 = d2;
+      best = o;
+    }
+    return best;
   }
 
   private addPop(x: number, y: number): void {
@@ -655,11 +880,89 @@ export class Game {
   private restTaken(homeId: number, skipId?: number): Point[] {
     const out: Point[] = [];
     for (const s of this.soldiers) {
-      if (s.homeId !== homeId || s.state === "march" || s.wallId != null) continue;
+      if (s.homeId !== homeId || away(s) || s.wallId != null) continue;
       if (skipId !== undefined && s.id === skipId) continue;
-      out.push({ x: s.restX, y: s.restY });
+      if (s.state === "idle") out.push({ x: s.restX, y: s.restY });
+      else out.push({ x: s.x, y: s.y });
     }
     return out;
+  }
+
+  private resolveRestLand(s: Soldier, hint: Point): Point {
+    const base = this.territories[s.homeId];
+    const taken = this.restTaken(s.homeId, s.id);
+    if (!this.soldierOccupies(hint, s.id)) return hint;
+    return findClearRest(base, taken, hint);
+  }
+
+  /**
+   * Soldiers mid-strike or mid-eject follow scripted positions, and wall crews
+   * hold assigned spots, so they shove others but never get shoved themselves.
+   */
+  private relaxMovable(s: Soldier): boolean {
+    if (s.state === "eject" || s.state === "strike") return false;
+    if (s.wallId != null && (s.state === "idle" || s.state === "defend")) return false;
+    return true;
+  }
+
+  private settleAfterPush(s: Soldier): void {
+    const destId = s.state === "march" ? s.toId : null;
+    const out = this.pushOffBasesXY(s.x, s.y, destId, s.homeId);
+    s.x = out.x;
+    s.y = out.y;
+    if (s.state === "idle") {
+      s.restX = s.x;
+      s.restY = s.y;
+    }
+  }
+
+  /** Single shared pass that pushes overlapping bodies apart. */
+  private relaxOverlaps(dt: number): void {
+    const gap = SOLDIER_BODY_GAP;
+    const gap2 = gap * gap;
+    const rate = Math.min(1, dt * 10);
+    for (let iter = 0; iter < RELAX_ITERS; iter++) {
+      this.refreshGrid();
+      for (let i = 0; i < this.soldiers.length; i++) {
+        const a = this.soldiers[i];
+        if (a.state === "eject") continue;
+        const n = this.grid.queryInto(a.x, a.y, gap, this.nearRelax);
+        for (let k = 0; k < n; k++) {
+          const j = this.nearRelax[k];
+          if (j <= i) continue;
+          const b = this.soldiers[j];
+          if (!b || b.state === "eject") continue;
+          const moveA = this.relaxMovable(a);
+          const moveB = this.relaxMovable(b);
+          if (!moveA && !moveB) continue;
+          let dx = b.x - a.x;
+          let dy = b.y - a.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 >= gap2) continue;
+          let d = Math.sqrt(d2);
+          if (d < 0.001) {
+            const ang = (a.id % 32) * (Math.PI / 16);
+            dx = Math.cos(ang);
+            dy = Math.sin(ang);
+            d = 1;
+          }
+          const nx = dx / d;
+          const ny = dy / d;
+          const overlap = (gap - Math.min(d, gap)) * rate;
+          const share = moveA && moveB ? 0.5 : 1;
+          if (moveA) {
+            a.x -= nx * overlap * share;
+            a.y -= ny * overlap * share;
+            this.settleAfterPush(a);
+          }
+          if (moveB) {
+            b.x += nx * overlap * share;
+            b.y += ny * overlap * share;
+            this.settleAfterPush(b);
+          }
+        }
+      }
+    }
   }
 
   private spawnSoldier(base: Territory): void {
@@ -676,6 +979,7 @@ export class Game {
       toId: null,
       slot: 0,
       ejectT: 0,
+      strikeT: 0,
       fromX: path.from.x,
       fromY: path.from.y,
       toX: path.to.x,
@@ -689,6 +993,8 @@ export class Game {
       aimId: null,
       faceX: 1,
       faceY: 0,
+      avoidId: null,
+      avoidSide: 1,
     });
   }
 
@@ -706,6 +1012,7 @@ export class Game {
       toId: null,
       slot: 0,
       ejectT: 0,
+      strikeT: 0,
       fromX: path.from.x,
       fromY: path.from.y,
       toX: path.to.x,
@@ -719,6 +1026,8 @@ export class Game {
       aimId: null,
       faceX: 1,
       faceY: 0,
+      avoidId: null,
+      avoidSide: 1,
     });
   }
 
@@ -729,6 +1038,7 @@ export class Game {
     s.toId = null;
     s.state = "eject";
     s.ejectT = 0;
+    s.strikeT = 0;
     s.x = path.from.x;
     s.y = path.from.y;
     s.fromX = path.from.x;
@@ -761,16 +1071,22 @@ export class Game {
 
   private gunnersAt(homeId: number): Soldier[] {
     return this.soldiers
-      .filter((s) => s.kind === "gunner" && s.homeId === homeId && s.state !== "eject" && s.state !== "march")
+      .filter((s) => s.kind === "gunner" && s.homeId === homeId && s.state !== "eject" && !away(s))
       .sort((a, b) => a.id - b.id);
   }
 
   private foesInSight(home: Territory, owner: Faction): Soldier[] {
     const see = perimeterRadius(home) * 2;
+    const see2 = see * see;
     const found: Soldier[] = [];
-    for (const o of this.soldiers) {
-      if (o.owner === owner) continue;
-      if (dist(o, home.center) > see) continue;
+    const grid = this.ensureGrid();
+    const n = grid.queryInto(home.center.x, home.center.y, see, this.nearScan);
+    for (let i = 0; i < n; i++) {
+      const o = this.soldiers[this.nearScan[i]];
+      if (!o || o.owner === owner) continue;
+      const dx = o.x - home.center.x;
+      const dy = o.y - home.center.y;
+      if (dx * dx + dy * dy > see2) continue;
       found.push(o);
     }
     return found;
@@ -781,7 +1097,7 @@ export class Game {
     for (const s of this.soldiers) {
       if (s.kind !== "gunner") continue;
       s.aimId = null;
-      if (s.state === "eject" || s.state === "march") continue;
+      if (s.state === "eject" || away(s)) continue;
       homes.add(s.homeId);
     }
     for (const homeId of homes) {
@@ -858,6 +1174,16 @@ export class Game {
     s.faceY = (y - s.y) / d;
   }
 
+  private faceMoveDir(s: Soldier, fromX: number, fromY: number): void {
+    const dx = s.x - fromX;
+    const dy = s.y - fromY;
+    const d = Math.hypot(dx, dy);
+    if (d > 0.05) {
+      s.faceX = dx / d;
+      s.faceY = dy / d;
+    }
+  }
+
   private aimPoint(from: Soldier, to: Soldier): Point {
     const v = this.soldierVel(to);
     const eta = dist(from, to) / DEFENSE_SHOT_SPEED;
@@ -885,13 +1211,7 @@ export class Game {
     const step = ARMY_SPEED * dt;
     const spot = this.orbitSpot(s, home);
     const d = dist(s, spot);
-    if (d <= step) {
-      s.x = spot.x;
-      s.y = spot.y;
-    } else {
-      s.x += ((spot.x - s.x) / d) * step;
-      s.y += ((spot.y - s.y) / d) * step;
-    }
+    if (d > 0.01) this.stepToward(s, spot.x, spot.y, Math.min(step, d), null);
     s.state = foe ? "defend" : "idle";
     if (foe) {
       const aim = this.aimPoint(s, foe);
@@ -959,15 +1279,31 @@ export class Game {
       return;
     }
     if (s.state === "eject") {
-      s.ejectT = Math.min(1, s.ejectT + dt / 1.05);
-      const k = easeOutCubic(s.ejectT);
+      const nextT = Math.min(1, s.ejectT + dt / 1.05);
+      const k = easeOutCubic(nextT);
+      s.ejectT = nextT;
       s.x = s.fromX + (s.toX - s.fromX) * k;
       s.y = s.fromY + (s.toY - s.fromY) * k;
       if (s.ejectT >= 1) {
-        s.x = s.restX;
-        s.y = s.restY;
+        const land = this.resolveRestLand(s, { x: s.restX, y: s.restY });
+        s.restX = land.x;
+        s.restY = land.y;
+        s.x = land.x;
+        s.y = land.y;
         s.state = "idle";
       }
+      return;
+    }
+
+    if (s.state === "strike") {
+      if (s.aimId != null) {
+        const foe = this.soldiers.find((o) => o.id === s.aimId);
+        if (foe) this.faceToward(s, foe.x, foe.y);
+      } else if (s.toId != null) {
+        const dest = this.territories[s.toId];
+        if (dest) this.faceToward(s, dest.center.x, dest.center.y);
+      }
+      s.strikeT = Math.min(1, s.strikeT + dt / SPEAR_STRIKE);
       return;
     }
 
@@ -975,13 +1311,20 @@ export class Game {
       const d = dist({ x: s.x, y: s.y }, { x: s.restX, y: s.restY });
       const step = ARMY_SPEED * dt;
       if (d <= step) {
-        s.x = s.restX;
-        s.y = s.restY;
+        const land = this.resolveRestLand(s, { x: s.restX, y: s.restY });
+        s.restX = land.x;
+        s.restY = land.y;
+        s.x = land.x;
+        s.y = land.y;
         s.state = "idle";
         return;
       }
-      s.x += ((s.restX - s.x) / d) * step;
-      s.y += ((s.restY - s.y) / d) * step;
+      const home = this.territories[s.homeId];
+      if (d < NEAR_BASE_DIST) {
+        this.stepToward(s, s.restX, s.restY, step, s.homeId);
+      } else {
+        this.stepFlow(s, this.flowToBase(s.homeId), home, step, s.homeId);
+      }
       return;
     }
 
@@ -1010,30 +1353,42 @@ export class Game {
           }
         }
       }
+      if (best <= FIGHT_RADIUS) {
+        if (s.kind === "troop") this.beginStrike(s, target.x, target.y, target.id);
+        return;
+      }
       if (best < 1) return;
-      const step = ARMY_SPEED * dt;
-      s.x += ((target.x - s.x) / best) * step;
-      s.y += ((target.y - s.y) / best) * step;
+      this.stepToward(s, target.x, target.y, ARMY_SPEED * dt, null);
       return;
     }
 
     if (s.state === "march" && s.toId !== null) {
       const dest = this.territories[s.toId];
-      if (reachedBase(s.x, s.y, dest)) {
-        s.x = dest.center.x;
-        s.y = dest.center.y;
+      if (!dest) {
+        s.state = "idle";
         return;
       }
-      const d = dist({ x: s.x, y: s.y }, dest.center);
-      if (d < 1) {
-        s.x = dest.center.x;
-        s.y = dest.center.y;
-        return;
+      if (this.holdForBaseStrike(s, dest)) return;
+      const reach = baseStrikeRange(dest);
+      const toDest = dist(s, dest.center);
+      const nearDest = toDest <= reach + SOLDIER_BASE_PAD * 2;
+      if (s.kind === "troop" && !nearDest) {
+        const foe = this.nearestFoe(s, FIGHT_RADIUS, NO_DEAD);
+        if (foe) {
+          this.beginStrike(s, foe.x, foe.y, foe.id);
+          return;
+        }
+      } else if (!nearDest) {
+        const foe = this.nearestFoe(s, FIGHT_RADIUS, NO_DEAD);
+        if (foe && foe.kind === "troop") return;
       }
-      if (d > 20) this.faceToward(s, dest.center.x, dest.center.y);
       const step = ARMY_SPEED * dt;
-      s.x += ((dest.center.x - s.x) / d) * step;
-      s.y += ((dest.center.y - s.y) / d) * step;
+      if (nearDest) {
+        const aim = this.aimAt(s, dest);
+        this.stepToward(s, aim.x, aim.y, step, dest.id);
+      } else {
+        this.stepFlow(s, this.flowToBase(dest.id), dest, step, dest.id);
+      }
       return;
     }
 
@@ -1053,6 +1408,7 @@ export class Game {
     }
 
     dest.health -= 1;
+    this.addPop(s.x, s.y);
     if (dest.health > 0) return false;
     this.takeBase(dest, s.owner, dead);
     return false;
@@ -1064,6 +1420,8 @@ export class Game {
     dest.health = rules.baseHealth;
     dest.troops = 0;
     applyShape(dest, ownerShape(owner));
+    this.invalidateFlows();
+    this.refreshClearR();
     for (const s of this.soldiers) {
       if (s.homeId === dest.id && s.state !== "march") dead.add(s.id);
     }
@@ -1075,10 +1433,18 @@ export class Game {
 
   private invaders(t: Territory): Soldier[] {
     if (t.owner === "neutral") return [];
+    const reach = perimeterRadius(t);
+    const reach2 = reach * reach;
     const found: Soldier[] = [];
-    for (const s of this.soldiers) {
-      if (s.owner === t.owner) continue;
-      if (this.inPerimeter(t, s)) found.push(s);
+    const grid = this.ensureGrid();
+    const n = grid.queryInto(t.center.x, t.center.y, reach, this.nearScan);
+    for (let i = 0; i < n; i++) {
+      const s = this.soldiers[this.nearScan[i]];
+      if (!s || s.owner === t.owner) continue;
+      const dx = s.x - t.center.x;
+      const dy = s.y - t.center.y;
+      if (dx * dx + dy * dy > reach2) continue;
+      found.push(s);
     }
     return found;
   }
@@ -1152,6 +1518,293 @@ export class Game {
     return false;
   }
 
+  private invalidateFlows(): void {
+    for (const [destId, field] of this.flowCache) this.staleFlow.set(destId, field);
+    this.flowCache.clear();
+  }
+
+  /**
+   * One integration field per destination, shared by every soldier heading
+   * there. Rebuilds are capped per tick so a multi-capture moment reuses the
+   * previous field for a frame instead of spiking.
+   */
+  private flowToBase(destId: number): FlowField {
+    const cached = this.flowCache.get(destId);
+    if (cached) return cached;
+    if (this.flowBudget <= 0) {
+      const stale = this.staleFlow.get(destId);
+      if (stale) return stale;
+      // Cached as stale so the next soldier this tick reuses it rather than
+      // rebuilding; a real field replaces it once the budget refreshes.
+      const direct = buildDirectFlowField(this.territories[destId], destId);
+      this.staleFlow.set(destId, direct);
+      return direct;
+    }
+    const field = buildBaseFlowField(this.territories, destId);
+    this.flowBudget -= 1;
+    this.flowCache.set(destId, field);
+    this.staleFlow.delete(destId);
+    return field;
+  }
+
+  private refreshGrid(): void {
+    this.grid.rebuild(this.soldiers);
+    this.gridCount = this.soldiers.length;
+  }
+
+  /** Rebuilds only when the roster changed; position drift within a tick is fine. */
+  private ensureGrid(): SoldierGrid {
+    if (this.gridCount !== this.soldiers.length) this.refreshGrid();
+    return this.grid;
+  }
+
+  private refreshClearR(): void {
+    for (const t of this.territories) this.clearRCache[t.id] = baseFootprintClearR(t);
+  }
+
+  pathfindingLines(): { owner: Faction; points: Point[] }[] {
+    if (!this.showPathfinding) return [];
+    const lines: { owner: Faction; points: Point[] }[] = [];
+    const stride = FLOW_CELL * 0.75;
+    for (const s of this.soldiers) {
+      let destId: number | null = null;
+      if (s.state === "march") destId = s.toId;
+      else if (s.state === "return") destId = s.homeId;
+      if (destId == null) continue;
+      const dest = this.territories[destId];
+      if (!dest) continue;
+      const aim = baseApproachPoint(s, dest);
+      const field = this.flowToBase(destId);
+      const points: Point[] = [{ x: s.x, y: s.y }];
+      const seen = new Set<string>();
+      let cursor = { x: s.x, y: s.y };
+      for (let i = 0; i < 120; i++) {
+        const remaining = dist(cursor, aim);
+        if (remaining <= stride) {
+          points.push({ x: aim.x, y: aim.y });
+          break;
+        }
+        const key = `${Math.round(cursor.x / 3)},${Math.round(cursor.y / 3)}`;
+        if (seen.has(key)) break;
+        seen.add(key);
+        const dir = sampleFlow(field, cursor.x, cursor.y, aim, dest);
+        const d = Math.hypot(dir.x, dir.y);
+        if (d < 0.001) break;
+        cursor = {
+          x: cursor.x + (dir.x / d) * stride,
+          y: cursor.y + (dir.y / d) * stride,
+        };
+        points.push(cursor);
+      }
+      if (points.length > 1) lines.push({ owner: s.owner, points });
+    }
+    return lines;
+  }
+
+  /** Body-overlap test for garrison slot picking. */
+  private soldierOccupies(p: Point, skipId: number): boolean {
+    const lim = SOLDIER_BODY_GAP - 0.05;
+    const lim2 = lim * lim;
+    const grid = this.ensureGrid();
+    const n = grid.queryInto(p.x, p.y, lim, this.nearScan);
+    for (let i = 0; i < n; i++) {
+      const other = this.soldiers[this.nearScan[i]];
+      if (!other || other.id === skipId) continue;
+      const dx = other.x - p.x;
+      const dy = other.y - p.y;
+      if (dx * dx + dy * dy < lim2) return true;
+    }
+    return false;
+  }
+
+  private baseClearR(t: Territory, destId: number | null): number {
+    if (destId === t.id) return baseStrikeRange(t) + SOLDIER_BASE_PAD;
+    const cached = this.clearRCache[t.id];
+    return cached === undefined ? baseFootprintClearR(t) : cached;
+  }
+
+  /** Nearest base whose keep-out disk crosses the straight run to target. */
+  private blockingBase(s: Soldier, target: Point, destId: number | null): Territory | null {
+    let best: Territory | null = null;
+    let bestD = Infinity;
+    for (const t of this.territories) {
+      if (destId === t.id) continue;
+      if (s.homeId === t.id && destId !== t.id) continue;
+      if (distToSeg(t.center, s, target) > this.baseClearR(t, destId)) continue;
+      const d = dist(s, t.center);
+      if (d >= bestD) continue;
+      bestD = d;
+      best = t;
+    }
+    return best;
+  }
+
+  /**
+   * Tangent waypoint that skirts `t`. The turn side is latched per blocker so a
+   * soldier cannot alternate between going straight and going around each frame.
+   */
+  private avoidAim(s: Soldier, t: Territory, target: Point, destId: number | null, step: number): Point {
+    const r = this.baseClearR(t, destId) + 3;
+    const rx = s.x - t.center.x;
+    const ry = s.y - t.center.y;
+    if (s.avoidId !== t.id) {
+      s.avoidId = t.id;
+      const cross = rx * (target.y - s.y) - ry * (target.x - s.x);
+      s.avoidSide = cross >= 0 ? 1 : -1;
+    }
+    const sweep = Math.min(Math.PI / 3, (step / r) * 2.5);
+    const ang = Math.atan2(ry, rx) + s.avoidSide * sweep;
+    this.navPt.x = t.center.x + Math.cos(ang) * r;
+    this.navPt.y = t.center.y + Math.sin(ang) * r;
+    return this.navPt;
+  }
+
+  /** Straight run when the lane is open, else a side-locked arc past one base. */
+  private navTarget(s: Soldier, target: Point, destId: number | null, step: number): Point {
+    const blocker = this.blockingBase(s, target, destId);
+    if (!blocker) {
+      s.avoidId = null;
+      return target;
+    }
+    return this.avoidAim(s, blocker, target, destId, step);
+  }
+
+  /** Sums the crowd push from bodies inside the separation ring into sepX/sepY. */
+  private crowdPush(s: Soldier): void {
+    this.sepX = 0;
+    this.sepY = 0;
+    const gap = SOLDIER_BODY_GAP;
+    const gap2 = gap * gap;
+    const grid = this.ensureGrid();
+    const n = grid.queryInto(s.x, s.y, gap, this.nearSep);
+    for (let i = 0; i < n; i++) {
+      const o = this.soldiers[this.nearSep[i]];
+      if (!o || o.id === s.id || o.state === "eject") continue;
+      const dx = s.x - o.x;
+      const dy = s.y - o.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= gap2) continue;
+      if (d2 < 1e-6) {
+        // Perfectly stacked; fan out by id so the pair cannot deadlock.
+        const ang = (s.id % 32) * (Math.PI / 16);
+        this.sepX += Math.cos(ang);
+        this.sepY += Math.sin(ang);
+        continue;
+      }
+      const d = Math.sqrt(d2);
+      const w = (gap - d) / gap;
+      this.sepX += (dx / d) * w;
+      this.sepY += (dy / d) * w;
+    }
+  }
+
+  /** Route direction blended with crowd push, then clamped out of base footprints. */
+  private steerAlong(s: Soldier, dirX: number, dirY: number, step: number, destId: number | null): void {
+    const fromX = s.x;
+    const fromY = s.y;
+    let dx = dirX;
+    let dy = dirY;
+    const d = Math.hypot(dx, dy);
+    if (d > 0.0001) {
+      dx /= d;
+      dy /= d;
+    } else {
+      dx = s.faceX;
+      dy = s.faceY;
+    }
+    this.crowdPush(s);
+    dx += this.sepX * SEPARATION_W;
+    dy += this.sepY * SEPARATION_W;
+    const m = Math.hypot(dx, dy);
+    if (m < 0.0001) return;
+    const out = this.pushOffBasesXY(s.x + (dx / m) * step, s.y + (dy / m) * step, destId, s.homeId);
+    s.x = out.x;
+    s.y = out.y;
+    this.faceMoveDir(s, fromX, fromY);
+  }
+
+  private aimAt(s: Soldier, dest: Territory): Point {
+    const dx = s.x - dest.center.x;
+    const dy = s.y - dest.center.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const reach = baseStrikeRange(dest);
+    this.targetPt.x = dest.center.x + (dx / d) * reach;
+    this.targetPt.y = dest.center.y + (dy / d) * reach;
+    return this.targetPt;
+  }
+
+  private stepFlow(s: Soldier, field: FlowField, dest: Territory, step: number, destId: number): void {
+    const aim = this.aimAt(s, dest);
+    const nav = this.navTarget(s, aim, destId, step);
+    let dirX = nav.x - s.x;
+    let dirY = nav.y - s.y;
+    if (this.blocksSoldierAt(nav, destId, s.homeId)) {
+      // Clustered footprints leave no usable tangent; the field routes globally.
+      const flow = sampleFlow(field, s.x, s.y, aim, dest);
+      dirX = flow.x;
+      dirY = flow.y;
+    }
+    this.steerAlong(s, dirX, dirY, step, destId);
+  }
+
+  private stepToward(s: Soldier, tx: number, ty: number, step: number, destId: number | null): void {
+    this.targetPt.x = tx;
+    this.targetPt.y = ty;
+    const nav = this.navTarget(s, this.targetPt, destId, step);
+    this.steerAlong(s, nav.x - s.x, nav.y - s.y, step, destId);
+  }
+
+  /**
+   * Squared-radius reject against the footprint bound, so the polygon test only
+   * runs for the one or two bases actually near the point.
+   */
+  private farFromBase(x: number, y: number, t: Territory): boolean {
+    const dx = x - t.center.x;
+    const dy = y - t.center.y;
+    const cached = this.clearRCache[t.id];
+    const r = cached === undefined ? baseFootprintClearR(t) : cached;
+    return dx * dx + dy * dy > r * r;
+  }
+
+  private blocksSoldierAt(p: Point, destId: number | null, homeId: number | null = null): boolean {
+    for (const t of this.territories) {
+      if (homeId === t.id && destId !== t.id) continue;
+      if (this.farFromBase(p.x, p.y, t)) continue;
+      if (destId === t.id && canApproachDestBase(p, t)) continue;
+      if (onBaseFootprint(p, t)) return true;
+    }
+    return false;
+  }
+
+  private pushOffBasesXY(
+    x: number,
+    y: number,
+    destId: number | null,
+    homeId: number | null,
+  ): Point {
+    const out = this.pushPt;
+    out.x = x;
+    out.y = y;
+    for (const t of this.territories) {
+      if (homeId === t.id && destId !== t.id) continue;
+      if (this.farFromBase(out.x, out.y, t)) continue;
+      if (destId === t.id && canApproachDestBase(out, t)) continue;
+      if (!onBaseFootprint(out, t)) continue;
+      const dx = out.x - t.center.x;
+      const dy = out.y - t.center.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const pushR = this.baseClearR(t, destId);
+      out.x = t.center.x + (dx / d) * pushR;
+      out.y = t.center.y + (dy / d) * pushR;
+    }
+    return out;
+  }
+
+  private pushOffBases(p: Point, destId: number | null, homeId: number | null = null): Point {
+    const out = this.pushOffBasesXY(p.x, p.y, destId, homeId);
+    return { x: out.x, y: out.y };
+  }
+
   private nearestSlot(spots: Point[], used: Set<number>, p: Point): number {
     let best = -1;
     let bestD = 9999;
@@ -1221,7 +1874,7 @@ export class Game {
     const seen = new Set<number>();
     const pool: Soldier[] = [];
     const add = (s: Soldier | undefined): void => {
-      if (!s || s.state === "march" || s.owner !== "player" || s.kind === "gunner") return;
+      if (!s || away(s) || s.owner !== "player" || s.kind === "gunner") return;
       if (seen.has(s.id)) return;
       seen.add(s.id);
       pool.push(s);
@@ -1239,13 +1892,10 @@ export class Game {
     if (this.winner) return false;
     const s = this.soldiers.find((x) => x.id === id);
     const to = this.territories[toId];
-    if (!s || !to || s.state === "march" || !this.matchesFilter(s)) return false;
+    if (!s || !to || away(s) || !this.matchesFilter(s)) return false;
     if (s.owner !== "player") return false;
     if (s.homeId === toId) return false;
-    s.wallId = null;
-    s.state = "march";
-    s.toId = toId;
-    this.faceToward(s, to.center.x, to.center.y);
+    this.launchMarch(s, toId);
     return true;
   }
 
@@ -1255,7 +1905,7 @@ export class Game {
       if (t.owner === "neutral") continue;
       const underAttack = this.invaders(t).length > 0;
       for (const s of this.soldiers) {
-        if (s.homeId !== t.id || s.state === "march" || s.wallId != null || s.kind === "gunner") continue;
+        if (s.homeId !== t.id || away(s) || s.wallId != null || s.kind === "gunner") continue;
         if (underAttack) s.state = "defend";
         else if (s.state === "defend") this.sendHome(s);
       }
@@ -1269,6 +1919,7 @@ export class Game {
       const threats = this.wallThreats(wall);
       if (threats.length > 0) {
         for (const s of crew) {
+          if (s.state === "strike") continue;
           if (!this.wallPosted(s) && s.state !== "defend") continue;
           s.state = "defend";
         }

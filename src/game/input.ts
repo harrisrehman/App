@@ -1,6 +1,7 @@
+import { BASE_TAP_PAD } from "./config";
 import { dist } from "./geo";
 import type { Camera } from "./camera";
-import { pinchCamera, toWorld } from "./camera";
+import { panCamera, pinchCamera, toWorld } from "./camera";
 import type { Game } from "./engine";
 import type { SendFilter } from "./types";
 
@@ -10,7 +11,7 @@ export function hitTerritory(game: Game, x: number, y: number): number | null {
   let best: { id: number; d: number } | null = null;
   for (const t of game.territories) {
     const d = dist({ x, y }, t.center);
-    if (d > t.radius + 12) continue;
+    if (d > t.radius + BASE_TAP_PAD) continue;
     if (!best || d < best.d) best = { id: t.id, d };
   }
   return best?.id ?? null;
@@ -80,6 +81,8 @@ export function bindInput(canvas: HTMLCanvasElement, game: Game, cam: Camera): (
   let picking = false;
   let lassoed = false;
   let pinching = false;
+  let panning = false;
+  let panLast: { x: number; y: number } | null = null;
   let pinch: { x: number; y: number; dist: number } | null = null;
   let start: { x: number; y: number } | null = null;
   let held = { selected: [] as number[], picked: [] as number[] };
@@ -95,6 +98,24 @@ export function bindInput(canvas: HTMLCanvasElement, game: Game, cam: Camera): (
     pinch = pair(e, canvas.getBoundingClientRect());
   };
 
+  const startPan = (e: MouseEvent): void => {
+    panning = true;
+    panLast = { x: e.clientX, y: e.clientY };
+    canvas.style.cursor = "grabbing";
+    game.endStroke();
+    game.stroke = [];
+    start = null;
+    dragged = false;
+    picking = false;
+    lassoed = false;
+  };
+
+  const endPan = (): void => {
+    panning = false;
+    panLast = null;
+    canvas.style.cursor = "";
+  };
+
   const down = (e: TouchEvent | MouseEvent): void => {
     if ("touches" in e) {
       e.preventDefault();
@@ -102,6 +123,15 @@ export function bindInput(canvas: HTMLCanvasElement, game: Game, cam: Camera): (
         startPinch(e);
         return;
       }
+    } else {
+      if (e.button === 2) {
+        e.preventDefault();
+        const finger = clientPoint(e);
+        if (finger && overHud(finger.x, finger.y)) return;
+        startPan(e);
+        return;
+      }
+      if (e.button !== 0) return;
     }
     const finger = clientPoint(e);
     if (finger) {
@@ -112,7 +142,7 @@ export function bindInput(canvas: HTMLCanvasElement, game: Game, cam: Camera): (
       }
       if (overHud(finger.x, finger.y)) return;
     }
-    if (game.winner || pinching) return;
+    if (game.winner || pinching || panning) return;
     const p = pos(e);
     start = p;
     dragged = false;
@@ -134,7 +164,7 @@ export function bindInput(canvas: HTMLCanvasElement, game: Game, cam: Camera): (
       }
       if (pinching) return;
     }
-    if (!start) return;
+    if (panning || !start) return;
     const p = pos(e);
     game.extendStroke(p);
     if (dist(p, start) > DRAG) dragged = true;
@@ -160,13 +190,19 @@ export function bindInput(canvas: HTMLCanvasElement, game: Game, cam: Camera): (
         }
         return;
       }
-    } else if (Date.now() - lastTouch < 600) {
-      game.endStroke();
-      start = null;
-      dragged = false;
-      picking = false;
-      lassoed = false;
-      return;
+    } else {
+      if (panning || e.button === 2) {
+        endPan();
+        return;
+      }
+      if (Date.now() - lastTouch < 600) {
+        game.endStroke();
+        start = null;
+        dragged = false;
+        picking = false;
+        lassoed = false;
+        return;
+      }
     }
     const finger = clientPoint(e);
     if (finger && overHud(finger.x, finger.y)) {
@@ -220,6 +256,7 @@ export function bindInput(canvas: HTMLCanvasElement, game: Game, cam: Camera): (
     lassoed = false;
     pinching = false;
     pinch = null;
+    endPan();
   };
 
   const wheel = (e: WheelEvent): void => {
@@ -232,6 +269,21 @@ export function bindInput(canvas: HTMLCanvasElement, game: Game, cam: Camera): (
     pinchCamera(cam, from, to);
   };
 
+  const panMove = (e: MouseEvent): void => {
+    if (!panning || !panLast) return;
+    panCamera(cam, e.clientX - panLast.x, e.clientY - panLast.y);
+    panLast = { x: e.clientX, y: e.clientY };
+  };
+
+  const panUp = (e: MouseEvent): void => {
+    if (!panning) return;
+    if (e.button === 2 || e.buttons === 0) endPan();
+  };
+
+  const blockMenu = (e: Event): void => {
+    e.preventDefault();
+  };
+
   const opts = { passive: false } as const;
   canvas.addEventListener("touchstart", down, opts);
   canvas.addEventListener("touchmove", move, opts);
@@ -240,6 +292,9 @@ export function bindInput(canvas: HTMLCanvasElement, game: Game, cam: Camera): (
   canvas.addEventListener("mousedown", down);
   canvas.addEventListener("mousemove", move);
   canvas.addEventListener("mouseup", up);
+  window.addEventListener("mousemove", panMove);
+  window.addEventListener("mouseup", panUp);
+  canvas.addEventListener("contextmenu", blockMenu);
   canvas.addEventListener("wheel", wheel, opts);
 
   return () => {
@@ -250,6 +305,10 @@ export function bindInput(canvas: HTMLCanvasElement, game: Game, cam: Camera): (
     canvas.removeEventListener("mousedown", down);
     canvas.removeEventListener("mousemove", move);
     canvas.removeEventListener("mouseup", up);
+    window.removeEventListener("mousemove", panMove);
+    window.removeEventListener("mouseup", panUp);
+    canvas.removeEventListener("contextmenu", blockMenu);
     canvas.removeEventListener("wheel", wheel);
+    endPan();
   };
 }

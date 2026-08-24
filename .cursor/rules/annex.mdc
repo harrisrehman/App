@@ -28,16 +28,23 @@ State.io-style mobile conquest game. TypeScript + Vite + Capacitor Android.
 | `downloads/annex.apk` | Installable APK (refresh after CI or local Gradle build) |
 | `android/` | Capacitor native shell |
 
-## Ship workflow (required after gameplay/UI changes)
+## Version bump (required on every game update)
 
-1. Bump `version` in `package.json` (e.g. `0.5.54` → `0.5.55`)
-2. Bump `versionCode` + `versionName` in `android/app/build.gradle`
-3. Bump version strings in `index.html` and `downloads/install.html`
-4. `npm test && npm run build`
-5. Commit **source + `dist/`**; push `main`
-6. Phone: tap **Update** in installed app (no reinstall unless native/Android changes)
+**Every chat that ships a game change must bump the patch version by 1** — same turn as the edit, never deferred. One chat update = one bump. Example: `0.5.115` → `0.5.116`.
 
-`UPDATE_SOURCES` in `src/game/config.ts` must point at **`main`**, not old feature branches.
+Counts as a game update: gameplay, UI, art, assets, menu, styling, config, tests tied to behavior, or anything that changes what players see or play.
+
+Does **not** require a bump: docs-only, rule-only, or chat with no code/asset changes.
+
+Workflow:
+
+1. Bump `version` in `package.json` (and matching `package-lock.json` fields)
+2. Run `node scripts/write-version.mjs` and `node scripts/sync-android-version.mjs` (covers `src/version.ts`, `public/version.json`, `index.html`, `android/app/build.gradle`)
+3. `npm test && npm run build`
+4. Commit **source + `dist/`**; push `main`
+5. Phone: tap **Update** in the installed app (no reinstall unless native/Android changes)
+
+Do not leave shippable work on the previous version. `UPDATE_SOURCES` in `src/game/config.ts` must point at **`main`**, not old feature branches.
 
 ## Do not regress
 

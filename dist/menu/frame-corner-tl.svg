@@ -1,23 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" fill="none">
-  <g stroke-linecap="round" stroke-linejoin="round">
-    <path d="M1 1 H30 C9 1 1 9 1 30" stroke="#c5a15a" stroke-width="1.35"/>
-    <path d="M1 1 V30 C1 9 9 1 30 1" stroke="#c5a15a" stroke-width="1.35"/>
-    <path d="M5 5 H24 C12 5 5 12 5 24" stroke="#8a6a2f" stroke-width="0.95" opacity="0.68"/>
-    <path d="M5 5 V24 C5 12 12 5 24 5" stroke="#8a6a2f" stroke-width="0.95" opacity="0.68"/>
-    <path d="M8 8 C8 20 20 11 28 18 C20 25 11 20 8 32" stroke="#c5a15a" stroke-width="1.05"/>
-    <path d="M11 11 C11 18 18 13 23 18 C18 23 13 18 11 25" stroke="#b68a22" stroke-width="0.85" opacity="0.78"/>
-    <path d="M16 7 C20 11 16 15 12 11 C14 9 16 7 Z" fill="#c5a15a" fill-opacity="0.24"/>
-    <path d="M7 16 C11 20 15 16 11 12 C9 14 7 16 Z" fill="#c5a15a" fill-opacity="0.24"/>
-    <path d="M22 9 C26 13 22 17 18 13" stroke="#b68a22" stroke-width="0.72" opacity="0.62"/>
-    <path d="M9 22 C13 26 17 22 13 18" stroke="#b68a22" stroke-width="0.72" opacity="0.62"/>
-    <path d="M18 18 C22 14 28 18 24 22 C20 26 14 22 18 18" stroke="#c5a15a" stroke-width="0.8" opacity="0.55"/>
-    <path d="M26 26 L27.4 29.8 L31.2 29.8 L28.2 32 L29.2 35.8 L26 33.6 L22.8 35.8 L23.8 32 L20.8 29.8 L24.6 29.8 Z" stroke="#c5a15a" stroke-width="0.72" fill="#e8d48a" fill-opacity="0.12"/>
-    <rect x="22" y="22" width="8" height="8" transform="rotate(45 26 26)" stroke="#b68a22" stroke-width="0.55" opacity="0.45"/>
-    <path d="M32 2 L36 6 L32 10 L28 6 Z" stroke="#b68a22" stroke-width="0.62" opacity="0.42"/>
-    <path d="M2 32 L6 36 L10 32 L6 28 Z" stroke="#b68a22" stroke-width="0.62" opacity="0.42"/>
-    <path d="M1 36 H20 M1 40 H14" stroke="#b68a22" stroke-width="0.62" opacity="0.48"/>
-    <path d="M36 1 V20 M40 1 V14" stroke="#b68a22" stroke-width="0.62" opacity="0.48"/>
-    <path d="M20 1 Q28 8 36 1" stroke="#c5a15a" stroke-width="0.7" opacity="0.38"/>
-    <path d="M1 20 Q8 28 1 36" stroke="#c5a15a" stroke-width="0.7" opacity="0.38"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="gold" x1="10" y1="5" x2="105" y2="115">
+      <stop offset="0" stop-color="#fff1b8"/>
+      <stop offset="0.32" stop-color="#d6ad4f"/>
+      <stop offset="0.68" stop-color="#9a7027"/>
+      <stop offset="1" stop-color="#5d3d15"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="145%" height="145%">
+      <feDropShadow dx="1" dy="2" stdDeviation="1.2" flood-color="#291707" flood-opacity=".48"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" stroke-linecap="round" stroke-linejoin="round">
+    <!-- triple architectural frame -->
+    <path d="M128 48H57Q48 48 48 57V128" stroke="#5d3d15" stroke-width="7"/>
+    <path d="M128 48H57Q48 48 48 57V128" stroke="url(#gold)" stroke-width="4.5"/>
+    <path d="M128 52H58Q52 52 52 58V128" stroke="#fff1b8" stroke-width="1.1" opacity=".82"/>
+    <path d="M128 43H55Q43 43 43 55V128" stroke="#b88931" stroke-width="1.25"/>
+
+    <!-- long open arabesque scrolls -->
+    <path d="M48 48C43 25 28 13 12 17C1 20 4 34 14 32C22 31 22 22 16 20"
+      stroke="url(#gold)" stroke-width="3.2"/>
+    <path d="M48 48C25 43 13 28 17 12C20 1 34 4 32 14C31 22 22 22 20 16"
+      stroke="url(#gold)" stroke-width="3.2"/>
+    <path d="M45 38C54 17 73 9 91 15C102 19 100 32 91 32C82 31 83 22 90 20"
+      stroke="url(#gold)" stroke-width="2.3"/>
+    <path d="M38 45C17 54 9 73 15 91C19 102 32 100 32 91C31 82 22 83 20 90"
+      stroke="url(#gold)" stroke-width="2.3"/>
+
+    <!-- secondary S-scrolls -->
+    <path d="M38 40C29 35 27 28 31 23C35 18 43 20 43 26C43 31 37 33 34 29"
+      stroke="#c99a3c" stroke-width="1.7"/>
+    <path d="M40 38C35 29 28 27 23 31C18 35 20 43 26 43C31 43 33 37 29 34"
+      stroke="#c99a3c" stroke-width="1.7"/>
+    <path d="M58 43C65 31 76 29 82 35C88 41 82 51 75 47"
+      stroke="#d6ad4f" stroke-width="1.6"/>
+    <path d="M43 58C31 65 29 76 35 82C41 88 51 82 47 75"
+      stroke="#d6ad4f" stroke-width="1.6"/>
+
+    <!-- pointed leaves -->
+    <path d="M29 18C36 10 44 13 45 21C38 24 32 23 29 18Z" fill="url(#gold)" stroke="#6d4918" stroke-width=".8"/>
+    <path d="M18 29C10 36 13 44 21 45C24 38 23 32 18 29Z" fill="url(#gold)" stroke="#6d4918" stroke-width=".8"/>
+    <path d="M61 22C68 14 77 17 77 25C70 29 64 27 61 22Z" fill="url(#gold)" stroke="#6d4918" stroke-width=".8"/>
+    <path d="M22 61C14 68 17 77 25 77C29 70 27 64 22 61Z" fill="url(#gold)" stroke="#6d4918" stroke-width=".8"/>
+    <path d="M79 37C86 31 93 35 91 42C86 46 81 43 79 37Z" fill="#d6ad4f" stroke="#6d4918" stroke-width=".7"/>
+    <path d="M37 79C31 86 35 93 42 91C46 86 43 81 37 79Z" fill="#d6ad4f" stroke="#6d4918" stroke-width=".7"/>
+
+    <!-- eight-fold geometric rosette at joint -->
+    <g transform="translate(48 48)">
+      <path d="M0-18L5-9L14-13L13-4L22 0L13 4L14 13L5 9L0 18L-5 9L-14 13L-13 4L-22 0L-13-4L-14-13L-5-9Z"
+        fill="url(#gold)" stroke="#5d3d15" stroke-width="1"/>
+      <path d="M0-12L4-4L12 0L4 4L0 12L-4 4L-12 0L-4-4Z"
+        fill="#f7e5a3" stroke="#8a6020" stroke-width=".8"/>
+      <rect x="-6" y="-6" width="12" height="12" transform="rotate(45)" fill="none" stroke="#8a6020" stroke-width="1"/>
+      <circle r="2.5" fill="#8a6020"/>
+    </g>
+
+    <!-- frame beads -->
+    <path d="M98 43l5 5-5 5-5-5zM43 98l5 5 5-5-5-5z" fill="#d6ad4f" stroke="#6d4918" stroke-width=".65"/>
+    <circle cx="116" cy="48" r="2.1" fill="#f7e5a3" stroke="#8a6020" stroke-width=".65"/>
+    <circle cx="48" cy="116" r="2.1" fill="#f7e5a3" stroke="#8a6020" stroke-width=".65"/>
   </g>
 </svg>

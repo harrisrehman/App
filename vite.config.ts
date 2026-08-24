@@ -23,6 +23,7 @@ export default defineConfig({
   plugins: [
     {
       name: "classic-script",
+      apply: "build",
       transformIndexHtml(html) {
         return html
           .replaceAll(`type="module" crossorigin `, "")

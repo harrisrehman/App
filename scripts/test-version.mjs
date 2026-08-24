@@ -56,11 +56,14 @@ for (const file of [
   assert(art.size > 100, `menu frame art missing: ${file}`);
 }
 const css = readFileSync("src/style.css", "utf8");
+const html = readFileSync("index.html", "utf8");
 assert(css.includes(".menu-frame"), "menu frame missing");
 assert(css.includes("--gold:"), "gold theme missing");
 assert(css.includes("/menu/city.jpg"), "menu city missing");
 assert(css.includes(".filter-btn"), "filter btn missing");
 assert(css.includes("soldier-dot"), "soldier dot missing");
 assert(css.includes("bottom: 0"), "filters not bottom aligned");
+assert(html.includes('id="path-btn"'), "pathfinding toggle missing");
+assert(css.includes("#path-btn.on"), "pathfinding toggle state missing");
 
 console.log("version tests passed");

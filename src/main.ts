@@ -66,6 +66,12 @@ function ensureHud(): void {
   if (!actions.querySelector("#wall-btn")) {
     actions.appendChild(makeEl("button", "wall-btn", "Wall")).setAttribute("type", "button");
   }
+  if (!actions.querySelector("#path-btn")) {
+    const paths = makeEl("button", "path-btn", "Paths");
+    paths.setAttribute("type", "button");
+    paths.setAttribute("title", "Toggle pathfinding debug lines");
+    actions.appendChild(paths);
+  }
   document.querySelector("#update-btn")?.remove();
   stripPlayDev();
   if (!hud.querySelector("#toast")) hud.appendChild(makeEl("div", "toast"));
@@ -197,6 +203,14 @@ function dressMenu(): void {
     );
     for (const kid of move) frame.appendChild(kid);
     menu.appendChild(frame);
+  }
+  if (!frame.querySelector(".menu-ornament")) {
+    const orn = document.createElement("div");
+    orn.className = "menu-ornament";
+    orn.setAttribute("aria-hidden", "true");
+    orn.innerHTML =
+      '<span class="orn-c tl"></span><span class="orn-c tr"></span><span class="orn-c bl"></span><span class="orn-c br"></span><span class="orn-m n"></span><span class="orn-m e"></span><span class="orn-m s"></span><span class="orn-m w"></span>';
+    frame.prepend(orn);
   }
   if (!frame.querySelector(".menu-mark")) {
     const mark = document.createElement("div");
@@ -451,23 +465,18 @@ function bindHudClicks(): void {
   window.__annexOnHudClick = onHudClick;
   if (window.__annexHudBound) return;
   window.__annexHudBound = true;
-  const onFilter = (e: Event): void => {
-    const btn = (e.target as HTMLElement | null)?.closest("button");
-    if (!btn?.dataset.filter && !btn?.dataset.count) return;
-    e.preventDefault();
-    e.stopPropagation();
+  const dispatch = (e: Event): void => {
     window.__annexOnHudClick?.(e);
   };
-  document.addEventListener(
-    "click",
-    (e) => {
-      window.__annexOnHudClick?.(e);
-    },
-    true,
-  );
-  document.addEventListener("pointerdown", onFilter, true);
-  document.addEventListener("touchstart", onFilter, { capture: true, passive: false });
-  document.addEventListener("touchend", onFilter, { capture: true, passive: false });
+  const onTouchButton = (e: Event): void => {
+    const btn = (e.target as HTMLElement | null)?.closest("button");
+    if (!btn) return;
+    e.preventDefault();
+    dispatch(e);
+  };
+  document.addEventListener("click", dispatch, true);
+  document.addEventListener("pointerup", dispatch, true);
+  document.addEventListener("touchend", onTouchButton, { capture: true, passive: false });
 }
 
 function showMenu(): void {
@@ -509,6 +518,7 @@ function startGame(bots = 1, difficulty: Difficulty = "medium"): void {
   const boardEl = document.querySelector<HTMLCanvasElement>("#game");
   const drawEl = boardEl?.getContext("2d");
   const wallEl = document.querySelector<HTMLButtonElement>("#wall-btn");
+  const pathEl = document.querySelector<HTMLButtonElement>("#path-btn");
   const defenseEl = document.querySelector<HTMLButtonElement>("#defense-btn");
   const toastEl = document.querySelector("#toast");
   const overlayEl = document.querySelector("#overlay");
@@ -516,7 +526,18 @@ function startGame(bots = 1, difficulty: Difficulty = "medium"): void {
   const restartEl = document.querySelector<HTMLButtonElement>("#restart-btn");
   const versionEl = document.querySelector("#version");
 
-  if (!boardEl || !drawEl || !wallEl || !defenseEl || !toastEl || !overlayEl || !resultEl || !restartEl || !versionEl) {
+  if (
+    !boardEl ||
+    !drawEl ||
+    !wallEl ||
+    !pathEl ||
+    !defenseEl ||
+    !toastEl ||
+    !overlayEl ||
+    !resultEl ||
+    !restartEl ||
+    !versionEl
+  ) {
     showMenu();
     document.body.insertAdjacentHTML("beforeend", "<p style='color:#fff;padding:16px'>Game failed to start.</p>");
     return;
@@ -531,6 +552,7 @@ function startGame(bots = 1, difficulty: Difficulty = "medium"): void {
   const board = boardEl;
   const draw = drawEl;
   const wall = wallEl;
+  const paths = pathEl;
   const defense = defenseEl;
   const endScreen = overlayEl;
   const result = resultEl;
@@ -624,8 +646,15 @@ function startGame(bots = 1, difficulty: Difficulty = "medium"): void {
     syncHud();
   };
 
+  const onPaths = (): void => {
+    game.showPathfinding = !game.showPathfinding;
+    paths.classList.toggle("on", game.showPathfinding);
+    showToast(game.showPathfinding ? "Pathfinding lines on." : "Pathfinding lines off.");
+  };
+
   again.addEventListener("click", onRestart);
   wall.addEventListener("click", onWall);
+  paths.addEventListener("click", onPaths);
   defense.addEventListener("click", onDefense);
 
   const unbind = bindInput(board, game, cam);
@@ -663,6 +692,7 @@ function startGame(bots = 1, difficulty: Difficulty = "medium"): void {
     window.removeEventListener("resize", resize);
     again.removeEventListener("click", onRestart);
     wall.removeEventListener("click", onWall);
+    paths.removeEventListener("click", onPaths);
     defense.removeEventListener("click", onDefense);
   };
 
@@ -672,13 +702,14 @@ function startGame(bots = 1, difficulty: Difficulty = "medium"): void {
 function boot(): void {
   try {
     clearLegacyOtaCache();
-    ensureHud();
     bindHudClicks();
+    ensureHud();
     bindTheme();
     const ver = document.querySelector("#menu-ver");
     if (ver) ver.textContent = `v${localVersion().version}`;
     if (!document.body.classList.contains("playing")) showMenu();
   } catch {
+    bindHudClicks();
     showMenu();
   }
 }

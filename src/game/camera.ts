@@ -1,7 +1,7 @@
 import { WORLD_H, WORLD_W } from "./config";
 import type { Point } from "./types";
 
-export const ZOOM_MAX = 3;
+export const ZOOM_MAX = 8;
 
 export type Camera = {
   scale: number;
@@ -36,6 +36,12 @@ export function clampCamera(cam: Camera): void {
   const worldH = WORLD_H * cam.scale;
   cam.ox = Math.max(cam.width - worldW, Math.min(0, cam.ox));
   cam.oy = Math.max(cam.height - worldH, Math.min(0, cam.oy));
+}
+
+export function panCamera(cam: Camera, dx: number, dy: number): void {
+  cam.ox += dx;
+  cam.oy += dy;
+  clampCamera(cam);
 }
 
 export function pinchCamera(

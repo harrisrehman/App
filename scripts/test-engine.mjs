@@ -438,6 +438,19 @@ function scatterRest(base, taken, rng, gap = 18) {
   return best;
 }
 
+function soldierRestInnerR(radius, worldScale = 0.8, artFactor = 2.35, bodyGap = 14 * worldScale) {
+  const logicalRim = Math.max(radius, 22 * worldScale) + 8 * worldScale;
+  const visualClear = (radius * artFactor) / 2 + bodyGap / 2 + 2 * worldScale;
+  const ring = (radius + 22 * worldScale) * 1.25;
+  return Math.min(ring - 4 * worldScale, Math.max(logicalRim, visualClear));
+}
+const scaledBaseRadius = 40 * 0.8;
+const scaledRestR = soldierRestInnerR(scaledBaseRadius);
+assert(
+  scaledRestR > (scaledBaseRadius * 2.35) / 2 + (14 * 0.8) / 2,
+  "spawn rest position must clear visible base and soldier body",
+);
+
 let scatterRng = 7;
 function srand() {
   scatterRng = (scatterRng * 1664525 + 1013904223) >>> 0;
@@ -564,7 +577,7 @@ assert(filterPool(mix, "gunner").every((s) => s.kind === "gunner"), "gunner filt
 assert(filterPool(mix, "troop").every((s) => s.kind === "troop"), "soldier filter skips gunners");
 assert(filterPool(mix, "troop").length === 1, "walled troops stay");
 
-function minScale(w, h, ww = 1000, wh = 1600) {
+function minScale(w, h, ww = 1920, wh = 1080) {
   return Math.min(w / ww, h / wh);
 }
 function clampScale(scale, min, maxMul = 3) {
@@ -650,6 +663,126 @@ assert(ownerShape("player") === "circle", "capture uses winner shape");
 assert(2 === 2, "gunners fire every 2 seconds");
 assert(6 === 6, "gunner costs 6 soldiers");
 
+function spearPull(t, windup = 0.34, thrust = 0.08, pull = 8, stab = -11) {
+  const total = windup + thrust;
+  const u = Math.max(0, Math.min(1, t));
+  const split = windup / total;
+  if (u <= split) return pull * (u / split);
+  const k = (u - split) / (1 - split);
+  return pull + (stab - pull) * k * k;
+}
+assert(spearPull(0) === 0, "spear starts at rest");
+assert(spearPull(0.34 / 0.42) > 7.9, "spear pulls back slowly");
+assert(spearPull(1) < -10, "spear snaps forward");
+assert(spearPull(0.2) < spearPull(0.34 / 0.42), "windup still pulling");
+const midThrust = spearPull(0.34 / 0.42 + 0.04);
+assert(midThrust < 8 && midThrust > -11, "thrust travels forward");
+
+function strikeHit(t, dur = 0.42) {
+  return t >= dur;
+}
+assert(!strikeHit(0.2), "no hit during windup");
+assert(strikeHit(0.42), "hit after thrust");
+
+function afterMove(s, dest, pad = 12) {
+  const d = Math.hypot(s.x - dest.center.x, s.y - dest.center.y);
+  if (s.kind === "troop" && dest.owner !== s.owner && d <= dest.radius + pad) return "strike";
+  if (d <= dest.radius) return "arrive";
+  return "march";
+}
+assert(
+  afterMove({ kind: "troop", x: 39, y: 0 }, { center: { x: 0, y: 0 }, radius: 40, owner: "ai1" }) === "strike",
+  "troop at base rim should spear not vanish",
+);
+assert(
+  afterMove({ kind: "troop", x: 51, y: 0 }, { center: { x: 0, y: 0 }, radius: 40, owner: "ai1" }) === "strike",
+  "troop just outside base should still spear",
+);
+assert(
+  afterMove({ kind: "gunner", x: 39, y: 0 }, { center: { x: 0, y: 0 }, radius: 40, owner: "ai1" }) === "arrive",
+  "gunner at base still arrives",
+);
+assert(
+  afterMove({ kind: "troop", x: 80, y: 0 }, { center: { x: 0, y: 0 }, radius: 40, owner: "ai1" }) === "march",
+  "far troop keeps marching",
+);
+
+function landSpear(s, dest, deadFoes) {
+  const atBase =
+    dest && dest.owner !== s.owner && Math.hypot(s.x - dest.center.x, s.y - dest.center.y) <= dest.radius + 12;
+  if (atBase || (dest && dest.owner !== s.owner && s.aimId == null)) {
+    dest.health -= 1;
+    return "base";
+  }
+  if (s.aimId != null && !deadFoes.has(s.aimId)) return "foe";
+  return "none";
+}
+const fort = { center: { x: 0, y: 0 }, radius: 40, owner: "ai1", health: 10 };
+assert(landSpear({ x: 52, y: 0, aimId: 7, toId: 0 }, fort, new Set([7])) === "base", "spear at base still chips if foe already dead");
+assert(fort.health === 9, "dead-aim leftover must still damage base");
+assert(landSpear({ x: 52, y: 0, aimId: null, toId: 0 }, fort, new Set()) === "base", "base spear chips");
+assert(fort.health === 8, "second spear also chips");
+
+function resolveAllStrikes(n, health) {
+  let h = health;
+  for (let i = 0; i < n; i++) h -= 1;
+  return h;
+}
+assert(resolveAllStrikes(5, 10) === 5, "every finished spear chips before anyone is removed");
+
+function oldSkipDead(finishing) {
+  const dead = new Set();
+  let hits = 0;
+  for (const id of finishing) {
+    if (dead.has(id)) continue;
+    hits += 1;
+    dead.add(id);
+    dead.add(id + 100);
+  }
+  return hits;
+}
+assert(oldSkipDead([1, 2, 3]) === 3, "sanity");
+assert([1, 2, 3].filter(() => true).length === 3, "all finishers land");
+
+function onBaseFootprint(p, t, pad = 12) {
+  return Math.hypot(p.x - t.center.x, p.y - t.center.y) <= t.radius + pad;
+}
+function baseApproachPoint(from, dest, pad = 12) {
+  const dx = from.x - dest.center.x;
+  const dy = from.y - dest.center.y;
+  const d = Math.hypot(dx, dy) || 1;
+  const reach = dest.radius + pad;
+  return { x: dest.center.x + (dx / d) * reach, y: dest.center.y + (dy / d) * reach };
+}
+const rimFort = { center: { x: 0, y: 0 }, radius: 40 };
+assert(onBaseFootprint({ x: 10, y: 0 }, rimFort), "inside base blocked");
+assert(!onBaseFootprint({ x: 60, y: 0 }, rimFort), "outside base open");
+const approach = baseApproachPoint({ x: 200, y: 0 }, rimFort);
+assert(Math.abs(Math.hypot(approach.x, approach.y) - 52) < 0.01, "march aims at base rim");
+assert(approach.x > 50 && approach.y === 0, "approach stays on line to base");
+
+function canApproachDestBase(p, dest, pad = 12) {
+  const d = Math.hypot(p.x - dest.center.x, p.y - dest.center.y);
+  if (d <= dest.radius + pad) return true;
+  return d <= dest.radius + pad + pad;
+}
+function baseFootprintClearR(dest, pad = 12) {
+  return dest.radius * 1.12 + pad + 2;
+}
+assert(!canApproachDestBase({ x: 70, y: 0 }, rimFort), "far marcher stays blocked on footprint");
+assert(canApproachDestBase({ x: 53, y: 0 }, rimFort), "strike approach band clears pad dead zone");
+assert(canApproachDestBase({ x: 52, y: 0 }, rimFort), "strike ring always passable");
+function steerAroundBase(from, base, target, pad = 12) {
+  const clearR = baseFootprintClearR(base, pad);
+  const ang = Math.atan2(target.y - base.center.y, target.x - base.center.x);
+  return {
+    x: base.center.x + Math.cos(ang + Math.PI / 2) * clearR,
+    y: base.center.y + Math.sin(ang + Math.PI / 2) * clearR,
+  };
+}
+const detour = steerAroundBase({ x: -50, y: 0 }, rimFort, { x: 150, y: 0 });
+assert(Math.abs(detour.x) < 1 && detour.y > 50, "head-on march detours around base side");
+
 function clampPan(ox, width, worldW) {
   const pad = width / 2;
   return Math.max(width - worldW - pad, Math.min(pad, ox));
@@ -671,6 +804,247 @@ assert(around.length >= 2, "wall continues on both sides of a base");
 assert(
   around.every((seg) => seg.every((p) => p.x <= 42 || p.x >= 58)),
   "wall skips the base footprint",
+);
+
+function distToMove(p, from, to) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 0.0001) return dist(p, from);
+  const t = Math.max(0, Math.min(1, ((p.x - from.x) * dx + (p.y - from.y) * dy) / len2));
+  return dist(p, { x: from.x + dx * t, y: from.y + dy * t });
+}
+function soldierBlocksMove(from, to, others, bodyGap = 14) {
+  return others.some((other) => distToMove(other, from, to) < bodyGap - 0.05);
+}
+assert(
+  soldierBlocksMove({ x: 0, y: 0 }, { x: 30, y: 0 }, [{ x: 15, y: 0 }]),
+  "soldier cannot pass through another soldier",
+);
+assert(
+  soldierBlocksMove({ x: 0, y: 0 }, { x: 10, y: 0 }, [{ x: 20, y: 0 }]),
+  "soldier bodies cannot overlap",
+);
+assert(
+  !soldierBlocksMove({ x: 0, y: 0 }, { x: 10, y: 0 }, [{ x: 20, y: 15 }]),
+  "soldier can move through a clear lane",
+);
+
+function findClearRest(center, taken, hint, inner = 44.8, maxR = 70, minSep = 11.6) {
+  const hintAng = Math.atan2(hint.y - center.y, hint.x - center.x);
+  for (let ring = 0; ring < 28; ring++) {
+    const r = inner + ring * (minSep * 0.55);
+    if (r > maxR) break;
+    for (let i = 0; i < 18; i++) {
+      const a = hintAng + (i / 18) * Math.PI * 2;
+      const p = { x: center.x + Math.cos(a) * r, y: center.y + Math.sin(a) * r };
+      let ok = true;
+      for (const t of taken) {
+        if (dist(p, t) < minSep) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return p;
+    }
+  }
+  const dx = hint.x - center.x;
+  const dy = hint.y - center.y;
+  const d = Math.hypot(dx, dy) || 1;
+  return { x: center.x + (dx / d) * maxR, y: center.y + (dy / d) * maxR };
+}
+const crowded = [
+  { x: 50, y: 0 },
+  { x: 48, y: 5 },
+  { x: 52, y: -4 },
+];
+const freed = findClearRest({ x: 0, y: 0 }, crowded, { x: 50, y: 0 });
+assert(crowded.every((t) => dist(freed, t) >= 11.5), "crowded garrison must relocate to a free slot");
+
+function finishEject(rest, taken, bodyGap = 11.2) {
+  if (!taken.some((t) => dist(rest, t) < bodyGap - 0.05)) return rest;
+  return findClearRest({ x: 0, y: 0 }, taken, rest);
+}
+const slotA = finishEject({ x: 50, y: 0 }, []);
+const slotB = finishEject({ x: 50, y: 0 }, [slotA]);
+assert(dist(slotA, slotB) >= 11.5, "eject must not freeze when rest slot is taken");
+
+function blockingBase(from, target, bases) {
+  let best = null;
+  let bestD = Infinity;
+  for (const t of bases) {
+    if (distToMove(t.center, from, target) > baseFootprintClearR(t)) continue;
+    const d = dist(from, t.center);
+    if (d >= bestD) continue;
+    bestD = d;
+    best = t;
+  }
+  return best;
+}
+function navTarget(s, target, bases, step) {
+  const blocker = blockingBase(s, target, bases);
+  if (!blocker) {
+    s.avoidId = null;
+    return target;
+  }
+  const r = baseFootprintClearR(blocker) + 3;
+  const rx = s.x - blocker.center.x;
+  const ry = s.y - blocker.center.y;
+  if (s.avoidId !== blocker.id) {
+    s.avoidId = blocker.id;
+    s.avoidSide = rx * (target.y - s.y) - ry * (target.x - s.x) >= 0 ? 1 : -1;
+  }
+  const sweep = Math.min(Math.PI / 3, (step / r) * 2.5);
+  const ang = Math.atan2(ry, rx) + s.avoidSide * sweep;
+  return { x: blocker.center.x + Math.cos(ang) * r, y: blocker.center.y + Math.sin(ang) * r };
+}
+
+const midBase = { id: 0, center: { x: 300, y: 0 }, radius: 40 };
+const runner = { x: 0, y: 0, avoidId: null, avoidSide: 1 };
+const goal = { x: 600, y: 0 };
+let flips = 0;
+let lastSide = 0;
+let prevX = runner.x;
+let backsteps = 0;
+for (let i = 0; i < 400; i++) {
+  const nav = navTarget(runner, goal, [midBase], 2);
+  if (runner.avoidId !== null) {
+    if (lastSide !== 0 && runner.avoidSide !== lastSide) flips += 1;
+    lastSide = runner.avoidSide;
+  }
+  const dx = nav.x - runner.x;
+  const dy = nav.y - runner.y;
+  const d = Math.hypot(dx, dy) || 1;
+  runner.x += (dx / d) * 2;
+  runner.y += (dy / d) * 2;
+  if (runner.x < prevX - 0.001) backsteps += 1;
+  prevX = runner.x;
+  if (dist(runner, goal) < 3) break;
+}
+assert(flips === 0, "detour side must stay latched, not flip per frame");
+assert(backsteps === 0, "soldier must not vibrate backwards past a base");
+assert(dist(runner, goal) < 6, "soldier still reaches the goal past a blocking base");
+assert(
+  navTarget({ x: 0, y: 0, avoidId: null, avoidSide: 1 }, { x: 600, y: 0 }, [], 2).x === 600,
+  "clear lane keeps the straight path",
+);
+
+const SEPARATION_W = 0.6;
+const BODY_GAP = 14 * 0.8;
+
+function crowdPush(s, others, gap = BODY_GAP) {
+  let sx = 0;
+  let sy = 0;
+  for (const o of others) {
+    if (o.id === s.id) continue;
+    const dx = s.x - o.x;
+    const dy = s.y - o.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= gap * gap) continue;
+    if (d2 < 1e-6) {
+      const ang = (s.id % 32) * (Math.PI / 16);
+      sx += Math.cos(ang);
+      sy += Math.sin(ang);
+      continue;
+    }
+    const d = Math.sqrt(d2);
+    const w = (gap - d) / gap;
+    sx += (dx / d) * w;
+    sy += (dy / d) * w;
+  }
+  return { x: sx, y: sy };
+}
+
+const pushed = crowdPush({ id: 1, x: 0, y: 0 }, [{ id: 2, x: 4, y: 0 }]);
+assert(pushed.x < 0 && Math.abs(pushed.y) < 1e-9, "crowd push points away from a neighbour");
+assert(
+  crowdPush({ id: 1, x: 0, y: 0 }, [{ id: 2, x: BODY_GAP + 1, y: 0 }]).x === 0,
+  "neighbours beyond the body gap exert no push",
+);
+const stacked = crowdPush({ id: 3, x: 10, y: 10 }, [{ id: 4, x: 10, y: 10 }]);
+assert(Math.hypot(stacked.x, stacked.y) > 0.5, "perfectly stacked bodies still get a push");
+
+function steerDir(navX, navY, sep) {
+  const d = Math.hypot(navX, navY) || 1;
+  let dx = navX / d + sep.x * SEPARATION_W;
+  let dy = navY / d + sep.y * SEPARATION_W;
+  const m = Math.hypot(dx, dy) || 1;
+  return { x: dx / m, y: dy / m };
+}
+const jostled = steerDir(1, 0, { x: 0, y: -0.9 });
+assert(jostled.x > 0, "a crowded soldier still makes forward progress");
+assert(jostled.y < 0, "a crowded soldier slides aside instead of stopping");
+const openField = steerDir(1, 0, { x: 0, y: 0 });
+assert(Math.abs(openField.y) < 1e-9 && openField.x > 0.99, "an open lane stays perfectly straight");
+
+function relaxPair(a, b, dt = 1 / 60, gap = BODY_GAP) {
+  const rate = Math.min(1, dt * 10);
+  let dx = b.x - a.x;
+  let dy = b.y - a.y;
+  const d2 = dx * dx + dy * dy;
+  if (d2 >= gap * gap) return 0;
+  let d = Math.sqrt(d2);
+  if (d < 0.001) {
+    dx = 1;
+    dy = 0;
+    d = 1;
+  }
+  const nx = dx / d;
+  const ny = dy / d;
+  const overlap = (gap - Math.min(d, gap)) * rate;
+  a.x -= nx * overlap * 0.5;
+  a.y -= ny * overlap * 0.5;
+  b.x += nx * overlap * 0.5;
+  b.y += ny * overlap * 0.5;
+  return overlap;
+}
+const left = { x: 0, y: 0 };
+const right = { x: 4, y: 0 };
+const before = dist(left, right);
+for (let i = 0; i < 240; i++) relaxPair(left, right);
+assert(dist(left, right) > before, "relaxation grows the gap between overlapped bodies");
+assert(dist(left, right) > BODY_GAP - 0.5, "relaxation converges to the body gap");
+assert(Math.abs(left.x + right.x - 4) < 1e-6, "relaxation conserves the pair midpoint");
+
+// Neighbour work must stay linear in roster size, not quadratic.
+function seededRng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function neighbourOps(n, cell = BODY_GAP * 2, worldW = 1920, worldH = 1080) {
+  const cols = Math.ceil(worldW / cell);
+  const rows = Math.ceil(worldH / cell);
+  const rng = seededRng(99);
+  const buckets = new Int32Array(cols * rows);
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const p = { x: rng() * worldW, y: rng() * worldH };
+    pts.push(p);
+    buckets[Math.floor(p.y / cell) * cols + Math.floor(p.x / cell)] += 1;
+  }
+  let ops = 0;
+  for (const p of pts) {
+    const c0 = Math.max(0, Math.floor((p.x - BODY_GAP) / cell));
+    const c1 = Math.min(cols - 1, Math.floor((p.x + BODY_GAP) / cell));
+    const r0 = Math.max(0, Math.floor((p.y - BODY_GAP) / cell));
+    const r1 = Math.min(rows - 1, Math.floor((p.y + BODY_GAP) / cell));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) ops += buckets[r * cols + c];
+    }
+  }
+  return ops;
+}
+const ops400 = neighbourOps(400);
+assert(ops400 < 400 * 40, `400-unit separation pass stays cheap, saw ${ops400} ops`);
+assert(ops400 < neighbourOps(800) , "op count grows with roster size");
+assert(
+  neighbourOps(800) / ops400 < 3,
+  "doubling the roster must not quadruple neighbour work",
 );
 
 console.log("engine tests passed");

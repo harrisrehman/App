@@ -1,5 +1,53 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22" fill="none">
-  <path d="M11 0 L12.6 8.4 L21 10 L12.6 11.6 L11 20 L9.4 11.6 L1 10 L9.4 8.4 Z" stroke="#c5a15a" stroke-width="0.85" fill="#e8d48a" fill-opacity="0.1"/>
-  <rect x="6.5" y="6.5" width="9" height="9" transform="rotate(45 11 11)" stroke="#b68a22" stroke-width="0.62" opacity="0.55"/>
-  <circle cx="11" cy="11" r="1.2" fill="#c5a15a" opacity="0.65"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 96" fill="none">
+  <defs>
+    <linearGradient id="gold" x1="18" y1="8" x2="98" y2="88">
+      <stop offset="0" stop-color="#fff1b8"/>
+      <stop offset=".35" stop-color="#d6ad4f"/>
+      <stop offset=".72" stop-color="#946820"/>
+      <stop offset="1" stop-color="#553812"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-25%" width="130%" height="155%">
+      <feDropShadow dx=".8" dy="1.6" stdDeviation="1.1" flood-color="#291707" flood-opacity=".48"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" stroke-linecap="round" stroke-linejoin="round">
+    <!-- mirrored arabesque tendrils -->
+    <path d="M60 48C44 28 27 23 14 30C3 36 8 50 18 48C27 47 27 37 21 34"
+      stroke="url(#gold)" stroke-width="3"/>
+    <path d="M60 48C76 28 93 23 106 30C117 36 112 50 102 48C93 47 93 37 99 34"
+      stroke="url(#gold)" stroke-width="3"/>
+    <path d="M60 48C43 64 27 70 15 64C5 59 8 47 17 48C24 49 25 57 20 61"
+      stroke="#c99a3c" stroke-width="2.1"/>
+    <path d="M60 48C77 64 93 70 105 64C115 59 112 47 103 48C96 49 95 57 100 61"
+      stroke="#c99a3c" stroke-width="2.1"/>
+
+    <!-- scrolling inner vines -->
+    <path d="M49 42C38 30 29 35 32 43C35 50 43 47 41 41"
+      stroke="#e0b85c" stroke-width="1.6"/>
+    <path d="M71 42C82 30 91 35 88 43C85 50 77 47 79 41"
+      stroke="#e0b85c" stroke-width="1.6"/>
+    <path d="M48 55C39 64 31 59 34 52" stroke="#b88931" stroke-width="1.5"/>
+    <path d="M72 55C81 64 89 59 86 52" stroke="#b88931" stroke-width="1.5"/>
+
+    <!-- leaves along the scrolls -->
+    <path d="M29 27C36 18 45 21 45 30C38 34 32 32 29 27Z" fill="url(#gold)" stroke="#654316" stroke-width=".75"/>
+    <path d="M91 27C84 18 75 21 75 30C82 34 88 32 91 27Z" fill="url(#gold)" stroke="#654316" stroke-width=".75"/>
+    <path d="M21 54C28 48 35 52 32 59C27 64 22 61 21 54Z" fill="#d6ad4f" stroke="#654316" stroke-width=".7"/>
+    <path d="M99 54C92 48 85 52 88 59C93 64 98 61 99 54Z" fill="#d6ad4f" stroke="#654316" stroke-width=".7"/>
+
+    <!-- central eight-fold rosette -->
+    <g transform="translate(60 48)">
+      <path d="M0-27L6-14L19-19L17-6L30 0L17 6L19 19L6 14L0 27L-6 14L-19 19L-17 6L-30 0L-17-6L-19-19L-6-14Z"
+        fill="url(#gold)" stroke="#553812" stroke-width="1.1"/>
+      <path d="M0-18L5-6L18 0L5 6L0 18L-5 6L-18 0L-5-6Z"
+        fill="#f8e7a8" stroke="#8a6020" stroke-width=".9"/>
+      <rect x="-9" y="-9" width="18" height="18" transform="rotate(45)" fill="none" stroke="#8a6020" stroke-width="1.1"/>
+      <path d="M0-8L3-3L8 0L3 3L0 8L-3 3L-8 0L-3-3Z" fill="#a77728"/>
+      <circle r="2.4" fill="#f8e7a8"/>
+    </g>
+
+    <!-- pointed finials -->
+    <path d="M60 4L65 17L60 23L55 17Z" fill="url(#gold)" stroke="#654316" stroke-width=".8"/>
+    <path d="M60 92L65 79L60 73L55 79Z" fill="url(#gold)" stroke="#654316" stroke-width=".8"/>
+  </g>
 </svg>

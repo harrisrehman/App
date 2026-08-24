@@ -4,7 +4,7 @@ function dist(a, b) {
   return Math.sqrt(dx * dx + dy * dy);
 }
 
-const START_MIN_DIST = 640;
+const START_MIN_DIST = 1230;
 
 function pickStarts(centers, rng, count = 2) {
   const n = centers.length;
