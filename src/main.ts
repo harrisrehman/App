@@ -1,4 +1,10 @@
-import { clampCamera, fitCamera, type Camera } from "./game/camera";
+import {
+  clampCamera,
+  fitCamera,
+  ZERO_INSET,
+  type Camera,
+  type ViewportInset,
+} from "./game/camera";
 import { GAME_NAME } from "./game/config";
 import type { Difficulty, SendFilter } from "./game/types";
 import { Commander } from "./game/ai";
@@ -545,6 +551,19 @@ function startGame(bots = 1, difficulty: Difficulty = "medium"): void {
   let alive = true;
   let snapFullMap = true;
 
+  function playInset(): ViewportInset {
+    if (document.body.classList.contains("menu")) return ZERO_INSET;
+    const h = window.innerHeight;
+    const topEl = document.querySelector(".top");
+    const shop = document.querySelector("#shop");
+    const filters = document.querySelector("#filters");
+    const top = topEl ? topEl.getBoundingClientRect().bottom : 0;
+    let bottom = 0;
+    if (shop) bottom = Math.max(bottom, h - shop.getBoundingClientRect().top);
+    if (filters) bottom = Math.max(bottom, h - filters.getBoundingClientRect().top);
+    return { top, bottom, left: 0, right: 0 };
+  }
+
   function resize(): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = window.innerWidth;
@@ -554,9 +573,11 @@ function startGame(bots = 1, difficulty: Difficulty = "medium"): void {
     board.style.width = `${w}px`;
     board.style.height = `${h}px`;
     draw.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const next = fitCamera(w, h);
+    const inset = playInset();
+    const next = fitCamera(w, h, inset);
     cam.width = next.width;
     cam.height = next.height;
+    cam.inset = next.inset;
     if (snapFullMap) {
       cam.scale = next.scale;
       cam.ox = next.ox;
