@@ -26,7 +26,7 @@ import type { Camera } from "./camera";
 import { perimeterRadius, type Game } from "./engine";
 import { isClosedLasso } from "./geo";
 import { mulberry32 } from "./rng";
-import type { Owner, Pop, Shot, Soldier, Territory } from "./types";
+import type { Owner, Point, Pop, Shot, Soldier, Territory } from "./types";
 import { isFaction } from "./types";
 
 const DESERT = {
@@ -474,21 +474,67 @@ function drawUnitHelm(ctx: CanvasRenderingContext2D, frontAxis: number): void {
   ctx.restore();
 }
 
-function drawSpearman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean, game: Game): void {
-  const running = soldierRunning(s);
-  const striking = s.state === "strike";
-  const facing = striking || running ? (striking ? soldierAngle(s) : soldierMoveAngle(s, game)) : soldierAngle(s);
-  const rot = running || striking ? facing + Math.PI / 2 : facing;
-  const trim = accent(s.owner);
-  const pop = s.state === "eject" ? 0.55 + s.ejectT * 0.45 : 1;
-  const sc = pop * UNIT_DRAW_SCALE;
-  const pull = striking ? spearPull(s.strikeT) : 0;
+/**
+ * Units are the bulk of the frame: tracing ten paths plus a clipped helm for
+ * every body costs far more than blitting one bitmap. Each faction/kind pose is
+ * baked once at the current zoom and then rotated into place. Only poses that
+ * animate their geometry -- a spear mid-thrust, a drawn bow, an ejecting body's
+ * scale pop -- still take the path-tracing route, and there are few of those.
+ */
+const UNIT_BAKE_HALF = 17;
+// Keyed by owner rather than a composed string; this is a per-unit lookup on
+// every frame, so it must not allocate.
+const spearBakes = new Map<Owner, HTMLCanvasElement>();
+const bowBakes = new Map<Owner, HTMLCanvasElement>();
+let bakePx = 0;
 
+/** Bake resolution, rounded up so a blit is never upscaled past its source. */
+function syncUnitBakes(px: number): void {
+  const bucket = Math.min(6, Math.max(0.5, Math.ceil(px * 2) / 2));
+  if (bucket === bakePx) return;
+  bakePx = bucket;
+  spearBakes.clear();
+  bowBakes.clear();
+}
+
+function bakedUnit(pose: "spear" | "bow", owner: Owner): HTMLCanvasElement | null {
+  const store = pose === "spear" ? spearBakes : bowBakes;
+  const hit = store.get(owner);
+  if (hit) return hit;
+  if (bakePx <= 0) return null;
+  const side = Math.ceil(UNIT_BAKE_HALF * 2 * UNIT_DRAW_SCALE * bakePx);
+  if (side < 4 || side > 1024) return null;
+  const cv = document.createElement("canvas");
+  cv.width = side;
+  cv.height = side;
+  const c = cv.getContext("2d");
+  if (!c) return null;
+  c.translate(side / 2, side / 2);
+  const s = bakePx * UNIT_DRAW_SCALE;
+  c.scale(s, s);
+  if (pose === "spear") spearmanBody(c, accent(owner), 0);
+  else bowmanBody(c, accent(owner), 0);
+  store.set(owner, cv);
+  return cv;
+}
+
+function blitUnit(
+  ctx: CanvasRenderingContext2D,
+  art: HTMLCanvasElement,
+  x: number,
+  y: number,
+  rot: number,
+): void {
+  const w = UNIT_BAKE_HALF * 2 * UNIT_DRAW_SCALE;
   ctx.save();
-  ctx.translate(s.x, s.y);
+  ctx.translate(x, y);
   ctx.rotate(rot);
-  ctx.scale(sc, sc);
+  ctx.drawImage(art, -w / 2, -w / 2, w, w);
+  ctx.restore();
+}
 
+/** Spearman body in local art units. Caller owns translate/rotate/scale. */
+function spearmanBody(ctx: CanvasRenderingContext2D, trim: string, pull: number): void {
   ctx.fillStyle = DESERT.shadow;
   ctx.beginPath();
   ctx.ellipse(2, 3, 7, 4.5, 0, 0, Math.PI * 2);
@@ -520,8 +566,28 @@ function drawSpearman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boole
   ctx.fill();
 
   drawUnitHelm(ctx, -Math.PI / 2);
+}
 
-  ctx.restore();
+function drawSpearman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean, game: Game): void {
+  const running = soldierRunning(s);
+  const striking = s.state === "strike";
+  const facing = striking || running ? (striking ? soldierAngle(s) : soldierMoveAngle(s, game)) : soldierAngle(s);
+  const rot = running || striking ? facing + Math.PI / 2 : facing;
+  const pop = s.state === "eject" ? 0.55 + s.ejectT * 0.45 : 1;
+  const pull = striking ? spearPull(s.strikeT) : 0;
+
+  const baked = pull === 0 && pop === 1 ? bakedUnit("spear", s.owner) : null;
+  if (baked) {
+    blitUnit(ctx, baked, s.x, s.y, rot);
+  } else {
+    const sc = pop * UNIT_DRAW_SCALE;
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(rot);
+    ctx.scale(sc, sc);
+    spearmanBody(ctx, accent(s.owner), pull);
+    ctx.restore();
+  }
   if (selected) drawSelectionMark(ctx, s.x, s.y + FEET_MARK_Y * pop, pop);
 }
 
@@ -532,24 +598,10 @@ function bowDrawPhase(s: Soldier): number {
   return Math.max(0, Math.min(1, t));
 }
 
-function drawBowman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean, game: Game): void {
-  const facing = Math.abs(s.faceX) + Math.abs(s.faceY) > 0.01;
-  const angle = facing
-    ? Math.atan2(s.faceY, s.faceX)
-    : soldierRunning(s)
-      ? soldierMoveAngle(s, game)
-      : soldierAngle(s);
-  const trim = accent(s.owner);
-  const pop = s.state === "eject" ? 0.55 + s.ejectT * 0.45 : 1;
-  const sc = pop * UNIT_DRAW_SCALE;
-  const pull = bowDrawPhase(s);
+/** Bowman body in local art units. Caller owns translate/rotate/scale. */
+function bowmanBody(ctx: CanvasRenderingContext2D, trim: string, pull: number): void {
   const bowFront = 15;
   const nockX = 5 - pull * 7;
-
-  ctx.save();
-  ctx.translate(s.x, s.y);
-  ctx.rotate(angle);
-  ctx.scale(sc, sc);
 
   ctx.fillStyle = DESERT.shadow;
   ctx.beginPath();
@@ -597,8 +649,30 @@ function drawBowman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean
     ctx.closePath();
     ctx.fill();
   }
+}
 
-  ctx.restore();
+function drawBowman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean, game: Game): void {
+  const facing = Math.abs(s.faceX) + Math.abs(s.faceY) > 0.01;
+  const angle = facing
+    ? Math.atan2(s.faceY, s.faceX)
+    : soldierRunning(s)
+      ? soldierMoveAngle(s, game)
+      : soldierAngle(s);
+  const pop = s.state === "eject" ? 0.55 + s.ejectT * 0.45 : 1;
+  const pull = bowDrawPhase(s);
+
+  const baked = pull === 0 && pop === 1 ? bakedUnit("bow", s.owner) : null;
+  if (baked) {
+    blitUnit(ctx, baked, s.x, s.y, angle);
+  } else {
+    const sc = pop * UNIT_DRAW_SCALE;
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(angle);
+    ctx.scale(sc, sc);
+    bowmanBody(ctx, accent(s.owner), pull);
+    ctx.restore();
+  }
   if (selected) drawSelectionMark(ctx, s.x, s.y + FEET_MARK_Y * pop, pop);
 }
 
@@ -609,7 +683,8 @@ function drawBowmanUnit(ctx: CanvasRenderingContext2D, s: Soldier, selected: boo
 function soldierPicked(game: Game, s: Soldier): boolean {
   if (!game.matchesFilter(s)) return false;
   if (game.picked.has(s.id)) return true;
-  if (s.wallId != null || game.sendFilter !== "all") return false;
+  if (s.wallId != null) return false;
+  if (game.sendFilter !== "all") return false;
   return game.selected.has(s.homeId);
 }
 
@@ -651,11 +726,77 @@ function drawPathfinding(ctx: CanvasRenderingContext2D, game: Game): void {
   ctx.restore();
 }
 
+function drawEditorGrid(ctx: CanvasRenderingContext2D): void {
+  const step = 120;
+  ctx.save();
+  ctx.strokeStyle = "rgba(197,161,90,0.16)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = step; x < WORLD_W; x += step) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, WORLD_H);
+  }
+  for (let y = step; y < WORLD_H; y += step) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(WORLD_W, y);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = DESERT.gold;
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
+  ctx.restore();
+}
+
+function drawEditorTag(ctx: CanvasRenderingContext2D, t: Territory): void {
+  const label = t.owner === "player" ? "YOU" : t.owner === "neutral" ? "FREE" : t.owner.toUpperCase();
+  const y = t.center.y - t.radius * BASE_ART_FACTOR * 0.5;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.shadowColor = "rgba(0,0,0,0.8)";
+  ctx.shadowBlur = 4;
+  ctx.fillStyle = accent(t.owner);
+  ctx.font = '700 13px Cinzel, "Palatino Linotype", Palatino, serif';
+  ctx.fillText(label, t.center.x, y);
+  ctx.fillStyle = DESERT.text;
+  ctx.font = '700 12px Cinzel, "Palatino Linotype", Palatino, serif';
+  ctx.fillText(`${Math.round(t.troops)}`, t.center.x, y - 14);
+  ctx.restore();
+}
+
+/** Level editor view: same bases as a match, plus placement grid and owner tags. */
+export function renderEditor(
+  ctx: CanvasRenderingContext2D,
+  territories: Territory[],
+  cam: Camera,
+  selectedId: number,
+): void {
+  const { width, height } = cam;
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = DESERT.groundDark;
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.save();
+  ctx.translate(cam.ox, cam.oy);
+  ctx.scale(cam.scale, cam.scale);
+
+  drawDesertGround(ctx);
+  drawEditorGrid(ctx);
+  for (const t of territories) drawBase(ctx, t, t.id === selectedId);
+  for (const t of territories) drawEditorTag(ctx, t);
+
+  ctx.restore();
+}
+
 export function render(ctx: CanvasRenderingContext2D, game: Game, cam: Camera): void {
   const { width, height } = cam;
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = DESERT.ground;
   ctx.fillRect(0, 0, width, height);
+
+  // Device pixels per world unit, so baked units match on-screen size.
+  syncUnitBakes(cam.scale * (ctx.canvas.width / Math.max(1, width)));
 
   ctx.save();
   ctx.translate(cam.ox, cam.oy);
@@ -718,16 +859,30 @@ function drawShot(ctx: CanvasRenderingContext2D, shot: Shot): void {
   ctx.restore();
 }
 
+/** Traces the samples as quadratics through segment midpoints, so curves read round. */
+function traceSmooth(ctx: CanvasRenderingContext2D, pts: Point[]): void {
+  ctx.moveTo(pts[0].x, pts[0].y);
+  if (pts.length === 2) {
+    ctx.lineTo(pts[1].x, pts[1].y);
+    return;
+  }
+  for (let i = 1; i < pts.length - 1; i++) {
+    const mx = (pts[i].x + pts[i + 1].x) / 2;
+    const my = (pts[i].y + pts[i + 1].y) / 2;
+    ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+  }
+  const tail = pts[pts.length - 1];
+  const prev = pts[pts.length - 2];
+  ctx.quadraticCurveTo(prev.x, prev.y, tail.x, tail.y);
+}
+
 function drawStroke(ctx: CanvasRenderingContext2D, game: Game): void {
   if (game.stroke.length < 2) return;
   const fade = 1 - game.strokeFade;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.beginPath();
-  ctx.moveTo(game.stroke[0].x, game.stroke[0].y);
-  for (let i = 1; i < game.stroke.length; i++) {
-    ctx.lineTo(game.stroke[i].x, game.stroke[i].y);
-  }
+  traceSmooth(ctx, game.stroke);
   if (!game.wallMode && isClosedLasso(game.stroke)) {
     ctx.closePath();
     ctx.globalAlpha = 0.12 * fade;
