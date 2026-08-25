@@ -720,15 +720,32 @@ function landSpear(s, dest, deadFoes) {
 const fort = { center: { x: 0, y: 0 }, radius: 40, owner: "ai1", health: 10 };
 assert(landSpear({ x: 52, y: 0, aimId: 7, toId: 0 }, fort, new Set([7])) === "base", "spear at base still chips if foe already dead");
 assert(fort.health === 9, "dead-aim leftover must still damage base");
-assert(landSpear({ x: 52, y: 0, aimId: null, toId: 0 }, fort, new Set()) === "base", "base spear chips");
-assert(fort.health === 8, "second spear also chips");
+function resolveStrike(s, dest, deadFoes) {
+  const hit = landSpear(s, dest, deadFoes);
+  if (hit === "none") return "continue";
+  return "dead";
+}
+assert(
+  resolveStrike({ x: 100, y: 0, aimId: 7, toId: 5 }, null, new Set([7])) === "continue",
+  "missed aim resumes march instead of dying",
+);
+assert(
+  resolveStrike({ x: 52, y: 0, aimId: 7, toId: 0 }, fort, new Set([7])) === "dead",
+  "base hit still kills striker",
+);
+assert(fort.health === 8, "base hit from resolveStrike chips");
+const fort2 = { center: { x: 0, y: 0 }, radius: 40, owner: "ai1", health: 10 };
+assert(landSpear({ x: 52, y: 0, aimId: null, toId: 0 }, fort2, new Set()) === "base", "base spear chips");
+assert(fort2.health === 9, "direct base spear chips once");
 
-function resolveAllStrikes(n, health) {
+function resolveAllStrikes(strikes, health) {
   let h = health;
-  for (let i = 0; i < n; i++) h -= 1;
+  for (const s of strikes) {
+    if (s.hit) h -= 1;
+  }
   return h;
 }
-assert(resolveAllStrikes(5, 10) === 5, "every finished spear chips before anyone is removed");
+assert(resolveAllStrikes([{ hit: true }, { hit: true }, { hit: false }], 10) === 8, "only successful hits chip base");
 
 function oldSkipDead(finishing) {
   const dead = new Set();
@@ -1046,6 +1063,84 @@ assert(
   neighbourOps(800) / ops400 < 3,
   "doubling the roster must not quadruple neighbour work",
 );
+
+// Facing follows route intent at a bounded rate, so a body shoved back and
+// forth by the crowd cannot spin in place.
+const TURN_RATE = 11;
+function turnFace(s, dirX, dirY, dt = 1 / 60) {
+  const d = Math.hypot(dirX, dirY);
+  if (d < 0.0001) return;
+  const tx = dirX / d;
+  const ty = dirY / d;
+  const delta = Math.atan2(s.faceX * ty - s.faceY * tx, s.faceX * tx + s.faceY * ty);
+  const cap = TURN_RATE * dt;
+  if (Math.abs(delta) <= cap) {
+    s.faceX = tx;
+    s.faceY = ty;
+    return;
+  }
+  const a = Math.atan2(s.faceY, s.faceX) + Math.sign(delta) * cap;
+  s.faceX = Math.cos(a);
+  s.faceY = Math.sin(a);
+}
+
+function wrapAngle(a) {
+  let w = a;
+  while (w > Math.PI) w -= Math.PI * 2;
+  while (w < -Math.PI) w += Math.PI * 2;
+  return w;
+}
+
+const turner = { faceX: 1, faceY: 0 };
+turnFace(turner, -1, 0);
+assert(
+  Math.abs(wrapAngle(Math.atan2(turner.faceY, turner.faceX))) <= TURN_RATE / 60 + 1e-9,
+  "facing cannot snap a half turn in one frame",
+);
+for (let i = 0; i < 60; i++) turnFace(turner, -1, 0);
+assert(turner.faceX < -0.999, "facing still reaches the direction it was asked for");
+
+const shaken = { faceX: 1, faceY: 0 };
+let worstSwing = 0;
+for (let i = 0; i < 120; i++) {
+  const was = Math.atan2(shaken.faceY, shaken.faceX);
+  // Worst case: the desired direction inverts on every single frame.
+  turnFace(shaken, i % 2 === 0 ? -1 : 1, 0);
+  worstSwing = Math.max(worstSwing, Math.abs(wrapAngle(Math.atan2(shaken.faceY, shaken.faceX) - was)));
+}
+assert(worstSwing <= TURN_RATE / 60 + 1e-9, "worst-case facing swing per frame stays capped");
+assert(
+  Math.abs(wrapAngle(Math.atan2(shaken.faceY, shaken.faceX))) < 0.4,
+  "a body fed contradictory directions drifts instead of spinning",
+);
+
+function lockFoe(s, foes) {
+  if (s.lockId != null) {
+    for (const f of foes) if (f.id === s.lockId) return f;
+  }
+  let pick;
+  let best = Infinity;
+  for (const f of foes) {
+    const d2 = (f.x - s.x) * (f.x - s.x) + (f.y - s.y) * (f.y - s.y);
+    if (d2 < best) {
+      best = d2;
+      pick = f;
+    }
+  }
+  s.lockId = pick ? pick.id : null;
+  return pick;
+}
+
+const guard = { x: 0, y: 0, lockId: null };
+const twoFoes = [
+  { id: 5, x: 10, y: 0 },
+  { id: 6, x: 10.5, y: 0 },
+];
+assert(lockFoe(guard, twoFoes).id === 5, "defender picks the nearest foe first");
+twoFoes[1].x = 1;
+assert(lockFoe(guard, twoFoes).id === 5, "defender holds its foe when another creeps closer");
+assert(lockFoe(guard, [twoFoes[1]]).id === 6, "defender retargets once its foe leaves reach");
+assert(lockFoe(guard, []) === undefined && guard.lockId === null, "no foes clears the lock");
 
 console.log("engine tests passed");
 

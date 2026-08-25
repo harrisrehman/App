@@ -61,6 +61,8 @@ export type Soldier = {
   faceY: number;
   avoidId: number | null;
   avoidSide: number;
+  /** Foe this defender committed to, held until it dies or leaves reach. */
+  lockId: number | null;
 };
 
 export type Shot = {

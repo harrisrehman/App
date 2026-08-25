@@ -6,6 +6,7 @@ import {
   POP_LIFE,
   RELAX_ITERS,
   SEPARATION_W,
+  TURN_RATE,
   SOLDIER_BODY_GAP,
   SOLDIER_GAP,
   SPEAR_BASE_PAD,
@@ -270,6 +271,7 @@ export class Game {
   private pushPt: Point = { x: 0, y: 0 };
   private sepX = 0;
   private sepY = 0;
+  private tickDt = 1 / 60;
 
   constructor(seed = Date.now(), bots = 1, difficulty: Difficulty = "medium") {
     this.bots = Math.max(1, Math.min(4, bots));
@@ -726,6 +728,7 @@ export class Game {
     }
 
     this.clock += dt;
+    this.tickDt = dt;
     this.flowBudget = 1;
     this.refreshClearR();
     this.refreshGrid();
@@ -815,26 +818,48 @@ export class Game {
 
   private resolveStrikes(dead: Set<number>): void {
     const finishing = this.soldiers.filter((s) => s.state === "strike" && s.strikeT >= 1);
-    for (const s of finishing) this.landSpear(s, dead);
     for (const s of finishing) {
-      this.addPop(s.x, s.y);
-      dead.add(s.id);
+      if (this.landSpear(s, dead)) {
+        this.addPop(s.x, s.y);
+        dead.add(s.id);
+      } else {
+        this.resumeAfterMissedStrike(s);
+      }
     }
   }
 
-  private landSpear(s: Soldier, dead: Set<number>): void {
+  private resumeAfterMissedStrike(s: Soldier): void {
+    s.strikeT = 0;
+    s.aimId = null;
+    if (s.toId != null) {
+      s.state = "march";
+      return;
+    }
+    if (s.wallId != null) {
+      s.state = "defend";
+      return;
+    }
+    s.state = "idle";
+  }
+
+  /** True when the thrust connects — attacker only dies on a successful hit. */
+  private landSpear(s: Soldier, dead: Set<number>): boolean {
     const dest = s.toId != null ? this.territories[s.toId] : undefined;
     if (dest && dest.owner !== s.owner && (s.aimId == null || atBaseStrike(s.x, s.y, dest))) {
       dest.health -= 1;
       if (dest.health <= 0) this.takeBase(dest, s.owner, dead);
-      return;
+      return true;
     }
     let foe =
       s.aimId != null ? (this.soldiers.find((o) => o.id === s.aimId && o.owner !== s.owner) ?? null) : null;
     if (!foe || dead.has(foe.id) || foe.id === s.id) {
       foe = this.nearestFoe(s, FIGHT_RADIUS * 1.5, dead);
     }
-    if (foe && !dead.has(foe.id)) this.hitSoldier(foe, dead);
+    if (foe && !dead.has(foe.id)) {
+      this.hitSoldier(foe, dead);
+      return true;
+    }
+    return false;
   }
 
   private nearestFoe(s: Soldier, reach: number, dead: ReadonlySet<number>): Soldier | null {
@@ -995,6 +1020,7 @@ export class Game {
       faceY: 0,
       avoidId: null,
       avoidSide: 1,
+      lockId: null,
     });
   }
 
@@ -1028,6 +1054,7 @@ export class Game {
       faceY: 0,
       avoidId: null,
       avoidSide: 1,
+      lockId: null,
     });
   }
 
@@ -1052,6 +1079,7 @@ export class Game {
     if (!s.kind) s.kind = "troop";
     s.shootAcc = s.shootAcc ?? 0;
     s.aimId = null;
+    s.lockId = null;
     s.faceX = s.faceX ?? 1;
     s.faceY = s.faceY ?? 0;
   }
@@ -1066,6 +1094,7 @@ export class Game {
   private sendHome(s: Soldier): void {
     s.toId = null;
     s.state = "return";
+    s.lockId = null;
     this.faceToward(s, s.restX, s.restY);
   }
 
@@ -1174,14 +1203,27 @@ export class Game {
     s.faceY = (y - s.y) / d;
   }
 
-  private faceMoveDir(s: Soldier, fromX: number, fromY: number): void {
-    const dx = s.x - fromX;
-    const dy = s.y - fromY;
-    const d = Math.hypot(dx, dy);
-    if (d > 0.05) {
-      s.faceX = dx / d;
-      s.faceY = dy / d;
+  /**
+   * Swings facing toward a direction at a bounded rate. Facing tracks where a
+   * body *intends* to go, never the frame's net displacement: crowd shoves and
+   * relaxation cancel out to near zero, so displacement can invert every tick
+   * and would spin the sprite in place.
+   */
+  private turnFace(s: Soldier, dirX: number, dirY: number): void {
+    const d = Math.hypot(dirX, dirY);
+    if (d < 0.0001) return;
+    const tx = dirX / d;
+    const ty = dirY / d;
+    const delta = Math.atan2(s.faceX * ty - s.faceY * tx, s.faceX * tx + s.faceY * ty);
+    const cap = TURN_RATE * this.tickDt;
+    if (Math.abs(delta) <= cap) {
+      s.faceX = tx;
+      s.faceY = ty;
+      return;
     }
+    const a = Math.atan2(s.faceY, s.faceX) + Math.sign(delta) * cap;
+    s.faceX = Math.cos(a);
+    s.faceY = Math.sin(a);
   }
 
   private aimPoint(from: Soldier, to: Soldier): Point {
@@ -1329,20 +1371,14 @@ export class Game {
     }
 
     if (s.state === "defend") {
-      const foes = this.defendFoes(s);
-      let target = foes[0];
-      let best = 9999;
-      for (const f of foes) {
-        const d = dist({ x: s.x, y: s.y }, f);
-        if (d < best) {
-          best = d;
-          target = f;
-        }
-      }
+      const target = this.lockFoe(s, this.defendFoes(s));
       if (!target) {
         if (s.wallId != null) this.sendHome(s);
         return;
       }
+      const best = dist({ x: s.x, y: s.y }, target);
+      // A defender watches its foe even when boxed in and unable to close.
+      this.turnFace(s, target.x - s.x, target.y - s.y);
       if (s.wallId != null) {
         const wall = this.walls.find((w) => w.id === s.wallId);
         if (wall) {
@@ -1497,6 +1533,30 @@ export class Game {
     }
     const home = this.territories[s.homeId];
     return home ? this.invaders(home) : [];
+  }
+
+  /**
+   * Commits a defender to one foe and keeps it until that foe drops out of
+   * reach. Re-picking the nearest every tick made two roughly equidistant
+   * attackers trade places, whipping the defender back and forth between them.
+   */
+  private lockFoe(s: Soldier, foes: Soldier[]): Soldier | undefined {
+    if (s.lockId != null) {
+      for (const f of foes) if (f.id === s.lockId) return f;
+    }
+    let pick: Soldier | undefined;
+    let best = Infinity;
+    for (const f of foes) {
+      const dx = f.x - s.x;
+      const dy = f.y - s.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < best) {
+        best = d2;
+        pick = f;
+      }
+    }
+    s.lockId = pick ? pick.id : null;
+    return pick;
   }
 
   private canClash(s: Soldier): boolean {
@@ -1700,8 +1760,6 @@ export class Game {
 
   /** Route direction blended with crowd push, then clamped out of base footprints. */
   private steerAlong(s: Soldier, dirX: number, dirY: number, step: number, destId: number | null): void {
-    const fromX = s.x;
-    const fromY = s.y;
     let dx = dirX;
     let dy = dirY;
     const d = Math.hypot(dx, dy);
@@ -1712,6 +1770,8 @@ export class Game {
       dx = s.faceX;
       dy = s.faceY;
     }
+    // Facing follows the route alone; the crowd term below only moves the body.
+    this.turnFace(s, dx, dy);
     this.crowdPush(s);
     dx += this.sepX * SEPARATION_W;
     dy += this.sepY * SEPARATION_W;
@@ -1720,7 +1780,6 @@ export class Game {
     const out = this.pushOffBasesXY(s.x + (dx / m) * step, s.y + (dy / m) * step, destId, s.homeId);
     s.x = out.x;
     s.y = out.y;
-    this.faceMoveDir(s, fromX, fromY);
   }
 
   private aimAt(s: Soldier, dest: Territory): Point {

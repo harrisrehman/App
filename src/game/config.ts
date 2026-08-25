@@ -85,9 +85,9 @@ export function ringRadius(baseRadius: number): number {
   return (baseRadius + PERIMETER_PAD) * 1.25;
 }
 
-export const BASE_GAP = 2 * ringRadius(BASE_RADIUS * 1.15) + RING_GAP;
-export const BASE_COUNT_MIN = 18;
-export const BASE_COUNT_MAX = 24;
+export const BASE_GAP = 2.35 * ringRadius(BASE_RADIUS * 1.15) + RING_GAP + 8;
+export const BASE_COUNT_MIN = 12;
+export const BASE_COUNT_MAX = 18;
 export const START_MIN_DIST = 1230;
 
 export const AI_MIN_WAIT = 1.15;
@@ -116,6 +116,8 @@ export const SOLDIER_BODY_GAP = 14 * WORLD_SCALE;
 export const SEPARATION_W = 0.6;
 /** Overlap relaxation passes per tick. */
 export const RELAX_ITERS = 1;
+/** Radians per second a body may swing its facing. Caps jitter from crowd shoves. */
+export const TURN_RATE = 11;
 export const WALL_SENSE = 72 * WORLD_SCALE;
 export const WALL_LEASH = 100 * WORLD_SCALE;
 export const WALL_BASE_PAD = 16 * WORLD_SCALE;
@@ -166,7 +168,7 @@ export const SOLDIER_RUN_ROWS = 9;
 export const SOLDIER_RUN_FPS = 12;
 
 export const LATEST_APK_URL =
-  "https://github.com/harrisrehman/App/releases/download/latest/annex-5.95.apk";
+  "https://github.com/harrisrehman/App/releases/download/latest/annex-5.137.apk";
 
 export const APK_DOWNLOAD_URL = LATEST_APK_URL;
 
