@@ -362,6 +362,12 @@ button {
   gap: 8px;
 }
 
+.actions button {
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+
 #update-btn.badge,
 #wall-btn.on,
 #path-btn.on {

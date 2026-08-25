@@ -15,7 +15,13 @@ declare global {
     __annexStop?: () => void;
     __annexJustUpdated?: string;
     __annexHudBound?: boolean;
-    __annexOnHudClick?: (e: Event) => void;
+    __annexOnHudClick?: (e: Event) => boolean;
+    __annexHudActions?: {
+      wall?: () => void;
+      paths?: () => void;
+      defense?: () => void;
+      restart?: () => void;
+    };
     __annexGame?: Game;
   }
 }
@@ -288,58 +294,92 @@ function showToast(text: string): void {
 }
 
 let pendingBots = 1;
+let lastHudTap = { key: "", at: 0 };
 
-function onHudClick(e: Event): void {
+function freshHudTap(key: string): boolean {
+  const now = performance.now();
+  if (key && lastHudTap.key === key && now - lastHudTap.at < 400) return false;
+  lastHudTap = { key, at: now };
+  return true;
+}
+
+function onHudClick(e: Event): boolean {
   const t = (e.target as HTMLElement | null)?.closest("button");
-  if (!t) return;
+  if (!t) return false;
+  const tapKey = t.id || t.dataset.filter || t.dataset.count || t.dataset.diff || t.dataset.bots || "";
+  if (tapKey && !freshHudTap(tapKey)) return true;
   if (t.id === "start-btn") {
     e.preventDefault();
     e.stopImmediatePropagation();
     showBotPick();
-    return;
+    return true;
   }
   if (t.id === "menu-back") {
     e.preventDefault();
     e.stopImmediatePropagation();
     showMenuHome();
-    return;
+    return true;
   }
   if (t.id === "menu-diff-back") {
     e.preventDefault();
     e.stopImmediatePropagation();
     showBotPick();
-    return;
+    return true;
   }
   if (t.id === "menu-btn") {
     e.preventDefault();
     e.stopImmediatePropagation();
     showMenu();
-    return;
+    return true;
   }
   if (t.id === "error-ok") {
     e.preventDefault();
     e.stopImmediatePropagation();
     hideError();
-    return;
+    return true;
+  }
+  if (t.id === "wall-btn") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    window.__annexHudActions?.wall?.();
+    return true;
+  }
+  if (t.id === "path-btn") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    window.__annexHudActions?.paths?.();
+    return true;
+  }
+  if (t.id === "defense-btn") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    window.__annexHudActions?.defense?.();
+    return true;
+  }
+  if (t.id === "restart-btn") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    window.__annexHudActions?.restart?.();
+    return true;
   }
   const diff = t.dataset.diff;
   if (diff === "easy" || diff === "medium" || diff === "hard") {
     e.preventDefault();
     e.stopImmediatePropagation();
     startMatch(pendingBots, diff);
-    return;
+    return true;
   }
   const filterKey = t.dataset.filter || t.dataset.count;
   if (filterKey) {
     e.preventDefault();
     e.stopImmediatePropagation();
     const game = window.__annexGame;
-    if (!game || game.winner) return;
+    if (!game || game.winner) return true;
     const filter = filterKey as SendFilter;
-    if (filter !== "all" && filter !== "gunner" && filter !== "troop") return;
+    if (filter !== "all" && filter !== "gunner" && filter !== "troop") return true;
     game.applySendFilter(filter);
     syncFilterHud(game);
-    return;
+    return true;
   }
   const bots = Number(t.dataset.bots || 0);
   if (bots >= 1 && bots <= 4) {
@@ -347,7 +387,9 @@ function onHudClick(e: Event): void {
     e.stopImmediatePropagation();
     pendingBots = bots;
     showDiffPick();
+    return true;
   }
+  return false;
 }
 
 function makeFilterCount(key: "gunner" | "troop"): HTMLSpanElement {
@@ -471,11 +513,9 @@ function bindHudClicks(): void {
   const onTouchButton = (e: Event): void => {
     const btn = (e.target as HTMLElement | null)?.closest("button");
     if (!btn) return;
-    e.preventDefault();
-    dispatch(e);
+    if (window.__annexOnHudClick?.(e)) e.preventDefault();
   };
   document.addEventListener("click", dispatch, true);
-  document.addEventListener("pointerup", dispatch, true);
   document.addEventListener("touchend", onTouchButton, { capture: true, passive: false });
 }
 
@@ -652,10 +692,12 @@ function startGame(bots = 1, difficulty: Difficulty = "medium"): void {
     showToast(game.showPathfinding ? "Pathfinding lines on." : "Pathfinding lines off.");
   };
 
-  again.addEventListener("click", onRestart);
-  wall.addEventListener("click", onWall);
-  paths.addEventListener("click", onPaths);
-  defense.addEventListener("click", onDefense);
+  window.__annexHudActions = {
+    wall: onWall,
+    paths: onPaths,
+    defense: onDefense,
+    restart: onRestart,
+  };
 
   const unbind = bindInput(board, game, cam);
   window.addEventListener("resize", resize);
@@ -688,12 +730,9 @@ function startGame(bots = 1, difficulty: Difficulty = "medium"): void {
   window.__annexStop = () => {
     alive = false;
     if (window.__annexGame === game) window.__annexGame = undefined;
+    window.__annexHudActions = undefined;
     unbind();
     window.removeEventListener("resize", resize);
-    again.removeEventListener("click", onRestart);
-    wall.removeEventListener("click", onWall);
-    paths.removeEventListener("click", onPaths);
-    defense.removeEventListener("click", onDefense);
   };
 
   requestAnimationFrame(loop);

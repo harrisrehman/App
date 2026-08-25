@@ -1,6 +1,6 @@
 {
   "name": "annex",
-  "version": "0.5.137",
+  "version": "0.5.141",
   "private": true,
   "type": "module",
   "scripts": {

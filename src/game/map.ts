@@ -116,7 +116,7 @@ function fertility(p: Point, seed: number): number {
 
 function localGap(p: Point, baseGap: number, seed: number): number {
   const n = valueNoise(p.x * 0.0034 + seed * 0.01, p.y * 0.0034, seed + 3);
-  return baseGap * (0.76 + n * 0.48);
+  return baseGap * (0.85 + n * 0.38);
 }
 
 function pickSpread(candidates: Point[], rng: () => number, n: number): Point[] {
@@ -224,7 +224,7 @@ function tryPlace(rng: () => number, n: number, gap: number, seed: number): Poin
     const p = randPoint(rng, x0, y0, w, h);
     if (inUiZone(p)) continue;
     if (fertility(p, seed) < 0.2) continue;
-    if (minDist(p, pts) >= gap * 0.82) pts.push(p);
+    if (minDist(p, pts) >= gap * 0.9) pts.push(p);
   }
   return pts;
 }
@@ -234,7 +234,7 @@ function placeCenters(rng: () => number, n: number, seed: number): Point[] {
   for (let pass = 0; pass < 8; pass++) {
     const pts = tryPlace(rng, n, gap, seed);
     if (pts.length >= n) return jitterCenters(pts.slice(0, n), rng);
-    gap = Math.max(GAP_FLOOR, gap - 6);
+    gap = Math.max(GAP_FLOOR, gap - 4);
   }
   const packed = tryPlace(rng, n, GAP_FLOOR, seed);
   return jitterCenters(packed.length >= 2 ? packed : tryPlace(rng, Math.max(2, n), GAP_FLOOR, seed), rng);
@@ -328,8 +328,8 @@ function pickStarts(centers: Point[], rng: () => number, count: number): number[
 }
 
 function baseCountRange(difficulty: Difficulty): { min: number; max: number } {
-  if (difficulty === "easy") return { min: 12, max: 16 };
-  if (difficulty === "hard") return { min: 24, max: 30 };
+  if (difficulty === "easy") return { min: 8, max: 11 };
+  if (difficulty === "hard") return { min: 16, max: 20 };
   return { min: BASE_COUNT_MIN, max: BASE_COUNT_MAX };
 }
 

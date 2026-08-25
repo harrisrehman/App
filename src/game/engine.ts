@@ -679,12 +679,12 @@ export class Game {
     };
     this.walls.push(wall);
     for (const s of pool) s.wallId = wall.id;
+    this.guideWall(wall);
     for (const s of pool) {
       s.toId = null;
       s.state = "return";
       this.faceToward(s, s.restX, s.restY);
     }
-    this.guideWall(wall);
     this.wallMode = false;
     this.clearSelection();
     return true;
@@ -914,6 +914,18 @@ export class Game {
   }
 
   private resolveRestLand(s: Soldier, hint: Point): Point {
+    if (s.wallId != null) {
+      if (!this.soldierOccupies(hint, s.id)) return hint;
+      for (const r of [SOLDIER_GAP * 0.5, SOLDIER_GAP, SOLDIER_GAP * 1.5]) {
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const p = { x: hint.x + Math.cos(a) * r, y: hint.y + Math.sin(a) * r };
+          if (this.soldierOccupies(p, s.id) || this.hitsFootprint(p)) continue;
+          return p;
+        }
+      }
+      return hint;
+    }
     const base = this.territories[s.homeId];
     const taken = this.restTaken(s.homeId, s.id);
     if (!this.soldierOccupies(hint, s.id)) return hint;
@@ -1093,8 +1105,16 @@ export class Game {
 
   private sendHome(s: Soldier): void {
     s.toId = null;
-    s.state = "return";
     s.lockId = null;
+    if (s.wallId != null) {
+      s.state = "return";
+      this.faceToward(s, s.restX, s.restY);
+      return;
+    }
+    // Hold the post-fight spot; stale garrison slots sit on the base ring.
+    s.restX = s.x;
+    s.restY = s.y;
+    s.state = "idle";
     this.faceToward(s, s.restX, s.restY);
   }
 
@@ -1361,12 +1381,16 @@ export class Game {
         s.state = "idle";
         return;
       }
-      const home = this.territories[s.homeId];
-      if (d < NEAR_BASE_DIST) {
-        this.stepToward(s, s.restX, s.restY, step, s.homeId);
-      } else {
-        this.stepFlow(s, this.flowToBase(s.homeId), home, step, s.homeId);
+      if (s.wallId != null) {
+        this.stepToward(s, s.restX, s.restY, step, null);
+        return;
       }
+      const home = this.territories[s.homeId];
+      let destId: number | null = null;
+      if (home && (d < NEAR_BASE_DIST || dist(s, home.center) < perimeterRadius(home) * 1.6)) {
+        destId = s.homeId;
+      }
+      this.stepToward(s, s.restX, s.restY, step, destId);
       return;
     }
 
