@@ -1,6 +1,6 @@
 import { App } from "@capacitor/app";
 import { Capacitor, CapacitorHttp } from "@capacitor/core";
-import { CDN_THEME_URL, REMOTE_THEME_URL, THEME_URL } from "./config";
+import { CDN_THEME_URL, REMOTE_THEME_URL, THEME_START, THEME_URL } from "./config";
 import { APP_VERSION } from "../version";
 
 const PLAYERS_KEY = "__annexThemePlayers";
@@ -65,9 +65,26 @@ async function downloadThemeBlob(url: string): Promise<string | null> {
   }
 }
 
+/** Seeks past the intro once metadata is known; a no-op if already past it. */
+function skipIntro(el: HTMLAudioElement): void {
+  if (el.readyState < 1) {
+    el.addEventListener("loadedmetadata", () => skipIntro(el), { once: true });
+    return;
+  }
+  if (!Number.isFinite(el.duration) || el.duration <= THEME_START) return;
+  if (el.currentTime < THEME_START) el.currentTime = THEME_START;
+}
+
 function mountAudio(el: HTMLAudioElement): HTMLAudioElement {
   el.id = THEME_ID;
-  el.loop = true;
+  // Looping by hand so each pass restarts past the intro, not at zero.
+  el.loop = false;
+  el.addEventListener("ended", () => {
+    el.currentTime = THEME_START;
+    void el.play().catch(() => {
+      /* needs tap */
+    });
+  });
   el.preload = "auto";
   el.volume = 0;
   el.setAttribute("playsinline", "");
@@ -89,6 +106,7 @@ function nextSource(): string | null {
 function armAudio(el: HTMLAudioElement, url: string): void {
   el.src = url;
   el.load();
+  skipIntro(el);
 }
 
 async function blobFallback(): Promise<string | null> {
@@ -186,6 +204,7 @@ function startFade(): void {
 function playNow(): void {
   const a = ensureAudio();
   if (!menuOn || !appActive) return;
+  skipIntro(a);
   a.volume = 0.72;
   void a.play().catch(() => {
     /* needs tap */
