@@ -41,9 +41,20 @@
         <p class="menu-kicker">Swords · Horses · Kingdoms</p>
         <h1>FATH</h1>
         <p class="menu-tag">Rise. Build. Conquer.</p>
-        <p id="menu-ver">v0.5.141</p>
+        <p id="menu-ver">v0.5.306</p>
         <div id="menu-home">
           <button id="start-btn" type="button">Start</button>
+        </div>
+        <div id="menu-mode" class="hidden">
+          <p>Choose mode</p>
+          <button id="menu-levels-btn" type="button">Levels</button>
+          <button id="menu-custom-btn" type="button">Custom Game</button>
+          <button id="menu-mode-back" type="button">Back</button>
+        </div>
+        <div id="menu-levels" class="hidden">
+          <p>Levels</p>
+          <div id="level-tiles" class="level-tiles"></div>
+          <button id="menu-levels-back" type="button">Back</button>
         </div>
         <div id="menu-bots" class="hidden">
           <p>How many bots?</p>
@@ -70,30 +81,32 @@
       <div class="top">
         <div class="brand">
           <span id="title">FATH</span>
-          <span id="version">v0.5.141</span>
+          <span id="version">v0.5.306</span>
         </div>
         <div class="actions">
-          <button id="wall-btn" type="button">Wall</button>
+          <button id="ai-control-btn" type="button" title="Take manual control of enemy bots for testing" aria-pressed="false">AI control</button>
           <button id="path-btn" type="button" title="Toggle pathfinding debug lines">Paths</button>
+          <button id="range-btn" type="button" title="Show how far bowmen can shoot" aria-pressed="false">Bow range</button>
+          <button id="add-me-btn" type="button" title="Dev: +10 spearmen at each of your bases">+10 Me</button>
+          <button id="add-ai-btn" type="button" title="Dev: +10 spearmen at each AI base">+10 AI</button>
+          <button id="ring2-btn" type="button" title="Show each base's outer defense ring (the alarm stays on until enemies leave it)" aria-pressed="false">Outer ring</button>
+          <button id="reset-btn" type="button" title="Start this match over with a new map">Reset</button>
+          <button id="fog-btn" type="button" class="on" title="Toggle fog of war on the player view" aria-pressed="true">Fog</button>
+          <button id="ai-fog-btn" type="button" title="Show an enemy's fog. Dark is unseen, mid tint is remembered, light tint is in sight now." aria-pressed="false">AI fog</button>
+          <div id="strategy-menu">
+            <button id="strategy-toggle" type="button" aria-expanded="false" aria-controls="strategy-panel" title="Choose which enemy strategies are active">
+              <span class="strategy-word">Strategies</span>
+              <span id="ai-strategy" aria-live="polite" title="Enemy strategy" hidden></span>
+            </button>
+            <div id="strategy-panel" class="strategy-panel" hidden></div>
+          </div>
         </div>
       </div>
       <div id="toast"></div>
-      <nav id="filters" class="side">
-        <div class="filter-row">
-          <button type="button" data-filter="all" class="filter-btn on" aria-label="All">All</button>
-        </div>
-        <div class="filter-row">
-          <button type="button" data-filter="gunner" class="filter-btn filter-bowman" aria-label="Bowmen">
-            <span class="bowman-dot" aria-hidden="true"></span>
-          </button>
-          <span class="filter-count" data-count="gunner">0</span>
-        </div>
-        <div class="filter-row">
-          <button type="button" data-filter="troop" class="filter-btn" aria-label="Soldiers">
-            <span class="soldier-dot" aria-hidden="true"></span>
-          </button>
-          <span class="filter-count" data-count="troop">0</span>
-        </div>
+      <nav id="filters" class="side pick-chips hidden">
+        <button id="wall-btn" type="button">Wall</button>
+        <button type="button" data-filter="troop" class="chip on" aria-label="Soldiers" aria-pressed="true">Spearmen</button>
+        <button type="button" data-filter="gunner" class="chip on" aria-label="Bowmen" aria-pressed="true">Bowmen</button>
       </nav>
       <nav id="shop" class="bottom">
         <button id="defense-btn" type="button" disabled>
@@ -114,6 +127,14 @@
       <div class="end-actions">
         <button id="restart-btn" type="button">Again</button>
         <button id="menu-btn" type="button">Menu</button>
+      </div>
+    </div>
+    <div id="load-screen" class="hidden" aria-live="polite">
+      <div class="load-card">
+        <p class="load-kicker">Swords · Horses · Kingdoms</p>
+        <h2 id="load-title">Loading</h2>
+        <div class="load-bar"><span class="load-bar-fill"></span></div>
+        <p class="load-hint">Loading…</p>
       </div>
     </div>
     <script>
