@@ -22,6 +22,9 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: android-actions/setup-android@v3
+        with:
+          # The default also asks for the retired "tools" package, which now fails.
+          packages: platform-tools
       - run: npm ci
       - run: npm run build
       - run: npx cap sync android
