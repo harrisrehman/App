@@ -3,6 +3,9 @@ import {
   BASE_ART_URL,
   COLORS,
   DEFENSE_FIRE,
+  DEFENSE_OUTER_MUL,
+  GUNNER_SIGHT_MUL,
+  WALL_SENSE,
   FACTION_BASE_ART,
   RING_SPIN,
   SOLDIER_ART_URL,
@@ -15,6 +18,7 @@ import {
   rules,
   spearPull,
 } from "./config";
+import { aiFogShown, drawAiFog, drawFog, fogStrengthPeak, playerFogShown } from "./fog";
 import {
   SOLDIER_IDLE_RECT,
   SOLDIER_RUN_FRAME_COUNT,
@@ -22,11 +26,12 @@ import {
   SOLDIER_RUN_START_ROW,
   type SpriteRect,
 } from "./soldierRunRects";
-import type { Camera } from "./camera";
+import { clampCamera, type Camera } from "./camera";
 import { perimeterRadius, type Game } from "./engine";
-import { isClosedLasso } from "./geo";
 import { mulberry32 } from "./rng";
-import type { Owner, Point, Pop, Shot, Soldier, Territory } from "./types";
+import { doorPoint, MINE_ROCK_R } from "./gold";
+import { MINE_WORLD_SIZE, bakedMine } from "./mineArt";
+import type { Depot, Owner, Point, Pop, Shot, Soldier, Territory } from "./types";
 import { isFaction } from "./types";
 
 const DESERT = {
@@ -239,6 +244,52 @@ function ensureArt(url: string, cache: ArtCache): HTMLImageElement | null {
   return null;
 }
 
+function artReady(cache: ArtCache): boolean {
+  return Boolean(cache.img?.complete && cache.img.naturalWidth > 0);
+}
+
+function cacheForUrl(url: string): ArtCache {
+  if (url === SOLDIER_ART_URL) return soldierCache;
+  if (url === SOLDIER_RUN_SHEET_URL) return soldierRunCache;
+  return baseCacheFor(url);
+}
+
+/** Every PNG the renderer may fetch during play. */
+export function gameArtUrls(): string[] {
+  return [BASE_ART_URL, SOLDIER_ART_URL, SOLDIER_RUN_SHEET_URL, ...Object.values(FACTION_BASE_ART)];
+}
+
+function loadRawImage(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+function processArtImage(img: HTMLImageElement): Promise<HTMLImageElement> {
+  return new Promise((resolve) => keyBlackBackground(img, resolve));
+}
+
+/** Decode PNGs and fill render caches before the first visible frame. */
+export async function preloadGameArt(): Promise<void> {
+  await Promise.all(
+    gameArtUrls().map(async (url) => {
+      const cache = cacheForUrl(url);
+      if (artReady(cache)) return;
+      cache.loading = true;
+      const raw = await loadRawImage(url);
+      if (!raw) {
+        cache.loading = false;
+        return;
+      }
+      cache.img = await processArtImage(raw);
+      cache.loading = false;
+    }),
+  );
+}
+
 function baseArtUrl(owner: Owner): string {
   if (isFaction(owner) && owner in FACTION_BASE_ART) {
     return FACTION_BASE_ART[owner as keyof typeof FACTION_BASE_ART];
@@ -267,6 +318,10 @@ function ensureSoldierRunSheet(): HTMLImageElement | null {
   return ensureArt(SOLDIER_RUN_SHEET_URL, soldierRunCache);
 }
 
+/** Painted fort sits above the PNG center. Bias is a fraction of the drawn size. */
+const BASE_ART_BIAS_X = -1 / 1024;
+const BASE_ART_BIAS_Y = -24 / 1024;
+
 function drawFort(ctx: CanvasRenderingContext2D, t: Territory): void {
   const { x: cx, y: cy } = t.center;
   const r = t.radius;
@@ -274,7 +329,13 @@ function drawFort(ctx: CanvasRenderingContext2D, t: Territory): void {
   const size = r * BASE_ART_FACTOR;
 
   if (art?.complete && art.naturalWidth > 0) {
-    ctx.drawImage(art, cx - size / 2, cy - size / 2, size, size);
+    ctx.drawImage(
+      art,
+      cx - size / 2 - size * BASE_ART_BIAS_X,
+      cy - size / 2 - size * BASE_ART_BIAS_Y,
+      size,
+      size,
+    );
   } else {
     ctx.fillStyle = DESERT.stone;
     ctx.beginPath();
@@ -317,18 +378,20 @@ function drawBase(ctx: CanvasRenderingContext2D, t: Territory, selected: boolean
   drawFort(ctx, t);
   drawBaseCenter(ctx, t);
 
-  const spin = (performance.now() / 1000) * RING_SPIN;
-  const dir = t.id % 2 === 0 ? 1 : -1;
-  ctx.save();
-  ctx.strokeStyle = DESERT.gold;
-  ctx.globalAlpha = 0.72;
-  ctx.lineWidth = 1.4;
-  ctx.setLineDash([5, 5]);
-  ctx.lineDashOffset = dir * -spin;
-  ctx.beginPath();
-  ctx.arc(t.center.x, t.center.y, perimeterRadius(t), 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
+  if (t.owner !== "neutral") {
+    const spin = (performance.now() / 1000) * RING_SPIN;
+    const dir = t.id % 2 === 0 ? 1 : -1;
+    ctx.save();
+    ctx.strokeStyle = accent(t.owner);
+    ctx.globalAlpha = 0.82;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 5]);
+    ctx.lineDashOffset = dir * -spin;
+    ctx.beginPath();
+    ctx.arc(t.center.x, t.center.y, perimeterRadius(t), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   if (selected) {
     ctx.strokeStyle = DESERT.goldSoft;
@@ -486,6 +549,8 @@ const UNIT_BAKE_HALF = 17;
 // every frame, so it must not allocate.
 const spearBakes = new Map<Owner, HTMLCanvasElement>();
 const bowBakes = new Map<Owner, HTMLCanvasElement>();
+/** Miner hauling gold: spear put away, gold held out in front. */
+const carryBakes = new Map<Owner, HTMLCanvasElement>();
 let bakePx = 0;
 
 /** Bake resolution, rounded up so a blit is never upscaled past its source. */
@@ -495,10 +560,11 @@ function syncUnitBakes(px: number): void {
   bakePx = bucket;
   spearBakes.clear();
   bowBakes.clear();
+  carryBakes.clear();
 }
 
-function bakedUnit(pose: "spear" | "bow", owner: Owner): HTMLCanvasElement | null {
-  const store = pose === "spear" ? spearBakes : bowBakes;
+function bakedUnit(pose: "spear" | "bow" | "carry", owner: Owner): HTMLCanvasElement | null {
+  const store = pose === "spear" ? spearBakes : pose === "carry" ? carryBakes : bowBakes;
   const hit = store.get(owner);
   if (hit) return hit;
   if (bakePx <= 0) return null;
@@ -513,6 +579,7 @@ function bakedUnit(pose: "spear" | "bow", owner: Owner): HTMLCanvasElement | nul
   const s = bakePx * UNIT_DRAW_SCALE;
   c.scale(s, s);
   if (pose === "spear") spearmanBody(c, accent(owner), 0);
+  else if (pose === "carry") spearmanBody(c, accent(owner), 0, true);
   else bowmanBody(c, accent(owner), 0);
   store.set(owner, cv);
   return cv;
@@ -534,12 +601,16 @@ function blitUnit(
 }
 
 /** Spearman body in local art units. Caller owns translate/rotate/scale. */
-function spearmanBody(ctx: CanvasRenderingContext2D, trim: string, pull: number): void {
+function spearmanBody(ctx: CanvasRenderingContext2D, trim: string, pull: number, carry = false): void {
   ctx.fillStyle = DESERT.shadow;
   ctx.beginPath();
   ctx.ellipse(2, 3, 7, 4.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
+  if (carry) {
+    carrierBody(ctx, trim);
+    return;
+  }
   ctx.strokeStyle = DESERT.spear;
   ctx.lineWidth = 2;
   ctx.lineCap = "round";
@@ -568,15 +639,55 @@ function spearmanBody(ctx: CanvasRenderingContext2D, trim: string, pull: number)
   drawUnitHelm(ctx, -Math.PI / 2);
 }
 
+/** Miner with a load: no spear, both hands out front holding the gold (front is -y). */
+function carrierBody(ctx: CanvasRenderingContext2D, trim: string): void {
+  ctx.fillStyle = trim;
+  ctx.strokeStyle = DESERT.stoneDark;
+  ctx.lineWidth = 0.5;
+  fillUnitShield(ctx);
+
+  ctx.fillStyle = DESERT.tunic;
+  ctx.beginPath();
+  ctx.ellipse(0, 1, 5, 4.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Arms reaching forward.
+  ctx.beginPath();
+  ctx.ellipse(-3.4, -4.6, 1.5, 2.4, 0.25, 0, Math.PI * 2);
+  ctx.ellipse(3.4, -4.6, 1.5, 2.4, -0.25, 0, Math.PI * 2);
+  ctx.fill();
+
+  drawUnitHelm(ctx, -Math.PI / 2);
+
+  // The load, held in front.
+  ctx.strokeStyle = "rgba(70,48,14,0.85)";
+  ctx.lineWidth = 0.6;
+  const lumps: [number, number, number, number, string][] = [
+    [-1.9, -7.4, 2.4, 1.8, DESERT.gold],
+    [1.9, -7.6, 2.3, 1.7, DESERT.gold],
+    [0, -8.9, 2.2, 1.6, DESERT.goldSoft],
+    [0.2, -6.6, 1.9, 1.3, DESERT.goldSoft],
+  ];
+  for (const [x, y, rx, ry, fill] of lumps) {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
 function drawSpearman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boolean, game: Game): void {
+  // Inside the mine: out of sight.
+  if (s.mine?.phase === "dig") return;
+  const carrying = !!s.mine && s.mine.carry > 0 && s.state !== "strike";
   const running = soldierRunning(s);
   const striking = s.state === "strike";
   const facing = striking || running ? (striking ? soldierAngle(s) : soldierMoveAngle(s, game)) : soldierAngle(s);
-  const rot = running || striking ? facing + Math.PI / 2 : facing;
+  const rot = facing + Math.PI / 2;
   const pop = s.state === "eject" ? 0.55 + s.ejectT * 0.45 : 1;
   const pull = striking ? spearPull(s.strikeT) : 0;
 
-  const baked = pull === 0 && pop === 1 ? bakedUnit("spear", s.owner) : null;
+  const baked = pull === 0 && pop === 1 ? bakedUnit(carrying ? "carry" : "spear", s.owner) : null;
   if (baked) {
     blitUnit(ctx, baked, s.x, s.y, rot);
   } else {
@@ -585,7 +696,7 @@ function drawSpearman(ctx: CanvasRenderingContext2D, s: Soldier, selected: boole
     ctx.translate(s.x, s.y);
     ctx.rotate(rot);
     ctx.scale(sc, sc);
-    spearmanBody(ctx, accent(s.owner), pull);
+    spearmanBody(ctx, accent(s.owner), pull, carrying);
     ctx.restore();
   }
   if (selected) drawSelectionMark(ctx, s.x, s.y + FEET_MARK_Y * pop, pop);
@@ -681,11 +792,97 @@ function drawBowmanUnit(ctx: CanvasRenderingContext2D, s: Soldier, selected: boo
 }
 
 function soldierPicked(game: Game, s: Soldier): boolean {
-  if (!game.matchesFilter(s)) return false;
-  if (game.picked.has(s.id)) return true;
-  if (s.wallId != null) return false;
-  if (game.sendFilter !== "all") return false;
-  return game.selected.has(s.homeId);
+  return game.picked.has(s.id) && game.matchesFilter(s);
+}
+
+/**
+ * Dev overlays. Bow range matches the engine: a base bowman engages foes within
+ * perimeter × GUNNER_SIGHT_MUL of its base center; a wall bowman measures from
+ * itself. The outer ring is perimeter × DEFENSE_OUTER_MUL (alarm release line).
+ */
+function drawDevOverlays(ctx: CanvasRenderingContext2D, game: Game): void {
+  if (!game.showBowRange && !game.showOuterRing) return;
+  ctx.save();
+  ctx.lineWidth = 1.2;
+  if (game.showOuterRing) {
+    ctx.setLineDash([2, 6]);
+    for (const t of game.territories) {
+      if (t.owner === "neutral") continue;
+      ctx.strokeStyle = accent(t.owner);
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.arc(t.center.x, t.center.y, perimeterRadius(t) * DEFENSE_OUTER_MUL, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  if (game.showBowRange) {
+    ctx.setLineDash([8, 5]);
+    const baseDone = new Set<number>();
+    for (const s of game.soldiers) {
+      if (s.kind !== "gunner" || s.state === "eject" || s.state === "march") continue;
+      const home = game.territories[s.homeId];
+      if (s.wallId == null) {
+        if (!home || baseDone.has(home.id)) continue;
+        baseDone.add(home.id);
+      }
+      const r = home ? perimeterRadius(home) * GUNNER_SIGHT_MUL : WALL_SENSE * GUNNER_SIGHT_MUL;
+      const c = s.wallId == null && home ? home.center : s;
+      ctx.strokeStyle = accent(s.owner);
+      ctx.fillStyle = accent(s.owner);
+      ctx.globalAlpha = 0.07;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.6;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Frontier Claude exploring, made visible (Paths or AI fog on): each scout's
+ * line to the frontier spot it is heading for, and the spots marked dangerous.
+ */
+function drawFrontierDebug(ctx: CanvasRenderingContext2D, game: Game): void {
+  if (game.frontierDebug.size === 0) return;
+  if (!game.showPathfinding && !aiFogShown()) return;
+  ctx.save();
+  ctx.lineCap = "round";
+  for (const dbg of game.frontierDebug.values()) {
+    const color = accent(dbg.owner);
+    for (const d of dbg.danger) {
+      ctx.fillStyle = "rgba(200, 40, 30, 0.12)";
+      ctx.strokeStyle = "rgba(220, 60, 40, 0.55)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    for (const sc of dbg.scouts) {
+      ctx.globalAlpha = 0.7;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(sc.from.x, sc.from.y);
+      ctx.lineTo(sc.to.x, sc.to.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(sc.to.x, sc.to.y, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(sc.to.x, sc.to.y, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
 }
 
 function drawPathfinding(ctx: CanvasRenderingContext2D, game: Game): void {
@@ -790,6 +987,13 @@ export function renderEditor(
 }
 
 export function render(ctx: CanvasRenderingContext2D, game: Game, cam: Camera): void {
+  const cw = ctx.canvas.clientWidth;
+  const ch = ctx.canvas.clientHeight;
+  if (cw > 0 && ch > 0 && (Math.abs(cam.width - cw) > 0.5 || Math.abs(cam.height - ch) > 0.5)) {
+    cam.width = cw;
+    cam.height = ch;
+    clampCamera(cam);
+  }
   const { width, height } = cam;
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = DESERT.ground;
@@ -803,12 +1007,17 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, cam: Camera): 
   ctx.scale(cam.scale, cam.scale);
 
   drawDesertGround(ctx);
+  drawDepots(ctx, game);
+  drawRoutes(ctx, game, cam);
+  drawDrops(ctx, game);
 
   for (const t of game.territories) {
-    drawBase(ctx, t, game.selected.has(t.id));
+    drawBase(ctx, t, game.baseHighlighted(t.id));
   }
 
   drawPathfinding(ctx, game);
+  drawFrontierDebug(ctx, game);
+  drawDevOverlays(ctx, game);
 
   for (const s of game.soldiers) {
     if (s.state !== "march" && s.state !== "strike") {
@@ -825,9 +1034,125 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, cam: Camera): 
 
   for (const shot of game.shots) drawShot(ctx, shot);
   for (const p of game.pops) drawPop(ctx, p);
+  drawHoveredWall(ctx, game);
   drawStroke(ctx, game);
 
   ctx.restore();
+  const aiFog = aiFogShown();
+  drawFog(
+    ctx,
+    game.fog,
+    "player",
+    cam,
+    aiFog ? (x, y) => game.fog.explored(aiFog, x, y) : undefined,
+  );
+  if (aiFog) drawAiFog(ctx, game.fog, aiFog, cam);
+}
+
+function depotFogSamples(d: Depot): Point[] {
+  const door = doorPoint(d);
+  const pts: Point[] = [door, { x: d.x, y: d.y }];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const r = MINE_ROCK_R * 0.72;
+    pts.push({ x: d.x + Math.cos(a) * r, y: d.y + Math.sin(a) * r });
+  }
+  return pts;
+}
+
+/** Gold mines emerge through the fog like bases: draw under the soft frontier, not on a snap. */
+function drawDepots(ctx: CanvasRenderingContext2D, game: Game): void {
+  const side = game.commandFaction() ?? "player";
+  const size = MINE_WORLD_SIZE;
+  const fogOn = playerFogShown();
+  const fog = game.fog;
+  const edge = fogOn ? fog.edgeAlpha(side) : null;
+  for (const d of game.depots) {
+    let emerge = 1;
+    if (fogOn && edge) {
+      const samples = depotFogSamples(d);
+      const black = fogStrengthPeak(edge, fog.cols, fog.rows, samples);
+      if (black > 0.992) continue;
+      emerge = 1 - black;
+    }
+    const art = bakedMine(d);
+    if (!art) continue;
+    ctx.save();
+    if (fogOn && emerge < 0.98) {
+      const dim = 0.2 + emerge * 0.8;
+      ctx.globalAlpha = Math.min(1, 0.28 + emerge * 0.9);
+      ctx.filter = `brightness(${dim})`;
+    }
+    ctx.drawImage(art, d.x - size / 2, d.y - size / 2, size, size);
+    ctx.restore();
+    if (game.depotUi?.depotId === d.id) {
+      ctx.save();
+      ctx.strokeStyle = DESERT.goldSoft;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, size * 0.34, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+/** Your gold routes; the one being edited shows draggable points. */
+function drawRoutes(ctx: CanvasRenderingContext2D, game: Game, cam: Camera): void {
+  const side = game.commandFaction() ?? "player";
+  for (const r of game.routes) {
+    if (r.owner !== side || r.path.length < 2) continue;
+    const editing = game.editRouteId === r.id;
+    ctx.save();
+    ctx.strokeStyle = editing ? DESERT.goldSoft : DESERT.gold;
+    ctx.globalAlpha = r.closing ? 0.25 : editing ? 0.95 : 0.6;
+    ctx.lineWidth = editing ? 2.4 : 1.8;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    // One line; miners keep to one side of it going out and the other coming back.
+    ctx.setLineDash([7, 6]);
+    ctx.lineDashOffset = -((performance.now() / 1000) * 10) % 13;
+    ctx.beginPath();
+    ctx.moveTo(r.path[0].x, r.path[0].y);
+    for (let i = 1; i < r.path.length; i++) ctx.lineTo(r.path[i].x, r.path[i].y);
+    ctx.stroke();
+    ctx.restore();
+    if (!editing) continue;
+    const hr = 6 / Math.max(0.01, cam.scale);
+    ctx.save();
+    for (let i = 1; i < r.path.length - 1; i++) {
+      const p = r.path[i];
+      ctx.fillStyle = DESERT.goldSoft;
+      ctx.strokeStyle = "#3a2a18";
+      ctx.lineWidth = 1.5 / Math.max(0.01, cam.scale);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, hr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+function nugget(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, light: boolean): void {
+  ctx.fillStyle = light ? DESERT.goldSoft : DESERT.gold;
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Gold dropped in a fight, waiting for a miner. */
+function drawDrops(ctx: CanvasRenderingContext2D, game: Game): void {
+  for (const d of game.drops) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(60,40,12,0.8)";
+    ctx.lineWidth = 0.8;
+    nugget(ctx, d.x - 2.2, d.y + 0.6, 2.4, 1.7, false);
+    nugget(ctx, d.x + 1.8, d.y + 1.1, 2.1, 1.5, true);
+    nugget(ctx, d.x, d.y - 1.4, 2.0, 1.4, false);
+    ctx.restore();
+  }
 }
 
 function drawShot(ctx: CanvasRenderingContext2D, shot: Shot): void {
@@ -876,25 +1201,56 @@ function traceSmooth(ctx: CanvasRenderingContext2D, pts: Point[]): void {
   ctx.quadraticCurveTo(prev.x, prev.y, tail.x, tail.y);
 }
 
+function drawHoveredWall(ctx: CanvasRenderingContext2D, game: Game): void {
+  const id = game.hoverWallId;
+  if (id == null) return;
+  const wall = game.walls.find((w) => w.id === id && w.owner === "player");
+  if (!wall || wall.path.length < 2) return;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  traceSmooth(ctx, wall.path);
+  ctx.strokeStyle = "rgba(36, 110, 209, 0.35)";
+  ctx.lineWidth = 10;
+  ctx.stroke();
+  ctx.strokeStyle = COLORS.player;
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawStroke(ctx: CanvasRenderingContext2D, game: Game): void {
   if (game.stroke.length < 2) return;
   const fade = 1 - game.strokeFade;
+  const wallLine = game.wallMode || game.strokeWall;
+  if (!wallLine) {
+    const a = game.stroke[0];
+    const b = game.stroke[game.stroke.length - 1];
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    const w = Math.abs(b.x - a.x);
+    const h = Math.abs(b.y - a.y);
+    ctx.globalAlpha = 0.14 * fade;
+    ctx.fillStyle = COLORS.player;
+    ctx.fillRect(x, y, w, h);
+    ctx.globalAlpha = 0.9 * fade;
+    ctx.strokeStyle = COLORS.player;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    return;
+  }
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.beginPath();
   traceSmooth(ctx, game.stroke);
-  if (!game.wallMode && isClosedLasso(game.stroke)) {
-    ctx.closePath();
-    ctx.globalAlpha = 0.12 * fade;
-    ctx.fillStyle = COLORS.player;
-    ctx.fill();
-  }
   ctx.globalAlpha = 0.88 * fade;
-  ctx.strokeStyle = game.wallMode ? DESERT.goldSoft : COLORS.player;
-  ctx.lineWidth = game.wallMode ? 4 : 3.2;
-  ctx.setLineDash(game.wallMode ? [] : [2, 3]);
+  ctx.strokeStyle = DESERT.goldSoft;
+  ctx.lineWidth = 4;
   ctx.stroke();
-  ctx.setLineDash([]);
   ctx.globalAlpha = 1;
 }
 

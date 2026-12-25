@@ -66,9 +66,19 @@ body {
   z-index: 1;
 }
 
-.top,
+.top {
+  pointer-events: none;
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(12px + env(safe-area-inset-top)) 12px 10px;
+}
+
 .bottom {
-  pointer-events: auto;
+  pointer-events: none;
   position: relative;
   z-index: 5;
   display: flex;
@@ -94,6 +104,8 @@ body {
 }
 
 #shop button {
+  pointer-events: auto;
+  touch-action: manipulation;
   min-width: 110px;
   display: flex;
   flex-direction: column;
@@ -128,13 +140,13 @@ body {
 
 .side,
 #filters {
-  pointer-events: auto;
+  pointer-events: none;
   position: absolute;
   left: 0;
   top: auto;
   bottom: 0;
   transform: none;
-  z-index: 8;
+  z-index: 12;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -144,10 +156,66 @@ body {
   touch-action: manipulation;
 }
 
-#filters,
-#filters * {
+#filters button,
+#filters .chip {
   pointer-events: auto;
   touch-action: manipulation;
+}
+
+#filters.pick-chips {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  max-width: min(88vw, 480px);
+}
+
+#filters #wall-btn {
+  order: -1;
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
+  min-height: 40px;
+  padding: 8px 14px;
+  margin: 0;
+  border-radius: 999px;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+  touch-action: manipulation;
+}
+
+#filters.hidden,
+body.playing #filters.hidden {
+  display: none !important;
+}
+
+#filters .chip {
+  min-height: 40px;
+  padding: 8px 12px;
+  margin: 0;
+  border-radius: 999px;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-transform: none;
+  color: var(--gold-soft) !important;
+  background: rgba(26, 18, 12, 0.72) !important;
+  border: 1px solid var(--gold) !important;
+  box-shadow: none !important;
+}
+
+#filters .chip.on {
+  color: var(--ink) !important;
+  background: linear-gradient(180deg, #f3e2b3, #d7b56a) !important;
+  border-color: var(--gold-soft) !important;
+}
+
+#filters .chip.gone {
+  display: none !important;
 }
 
 .filter-row {
@@ -300,6 +368,7 @@ body {
 
 #shop button:disabled {
   opacity: 0.38;
+  pointer-events: none;
 }
 
 .shop-name {
@@ -357,9 +426,199 @@ button {
 
 .actions {
   display: flex;
-  flex-shrink: 0;
-  align-items: flex-start;
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  align-items: center;
   gap: 8px;
+  pointer-events: auto;
+}
+
+#strategy-menu {
+  position: relative;
+}
+
+#strategy-toggle {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 10px;
+  line-height: 1.15;
+}
+
+.strategy-word {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+#ai-strategy {
+  pointer-events: none;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  max-width: min(34vw, 120px);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#ai-strategy:empty {
+  display: none;
+}
+
+body:not(.playing) #strategy-menu {
+  display: none;
+}
+
+#strategy-panel {
+  position: fixed;
+  top: calc(58px + env(safe-area-inset-top));
+  right: 8px;
+  left: 8px;
+  z-index: 8;
+  width: auto;
+  max-width: 460px;
+  margin-left: auto;
+  max-height: min(70vh, 540px);
+  overflow: auto;
+  padding: 8px;
+  background: rgba(18, 12, 8, 0.96);
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  display: grid;
+  gap: 4px;
+}
+
+#strategy-panel[hidden] {
+  display: none;
+}
+
+.strategy-allbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.35);
+}
+
+.strategy-allbar span {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.strategy-allbar button {
+  min-width: 4.6rem;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.strategy-allbar button.on {
+  border-color: var(--player);
+  color: var(--player);
+}
+
+.strategy-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.35);
+}
+
+.strategy-groups-title {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.strategy-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.4rem 2rem;
+  gap: 6px;
+  align-items: center;
+}
+
+.strategy-group button {
+  padding: 6px 6px;
+  font-size: 12px;
+}
+
+.strategy-group-apply {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.strategy-group-apply.on {
+  border-color: var(--player);
+  color: var(--player);
+}
+
+.strategy-group-new {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.strategy-group-new input {
+  min-width: 0;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--gold-soft);
+  background: rgba(26, 18, 12, 0.72);
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+  pointer-events: auto;
+}
+
+.strategy-row {
+  display: grid;
+  grid-template-columns: minmax(5.2rem, 6.4rem) minmax(0, 1fr) 3.2rem;
+  gap: 8px;
+  align-items: center;
+}
+
+.strategy-head {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.strategy-name {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.strategy-blurb {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.strategy-on {
+  padding: 6px 0;
+  font-size: 12px;
+}
+
+.strategy-on.on {
+  border-color: var(--player);
+  color: var(--player);
 }
 
 .actions button {
@@ -367,10 +626,24 @@ button {
   touch-action: manipulation;
 }
 
+@media (max-width: 520px) {
+  .actions button {
+    padding: 6px 8px;
+    letter-spacing: 0.04em;
+  }
+}
+
 
 #update-btn.badge,
 #wall-btn.on,
-#path-btn.on {
+#path-btn.on,
+#range-btn.on,
+#ring2-btn.on,
+#add-me-btn.on,
+#add-ai-btn.on,
+#fog-btn.on,
+#ai-fog-btn.on,
+#ai-control-btn.on {
   border-color: var(--player);
   color: var(--player);
   box-shadow: 0 0 0 1px rgba(74, 158, 255, 0.45);
@@ -378,7 +651,15 @@ button {
 
 #update-btn,
 #wall-btn,
-#path-btn {
+#path-btn,
+#range-btn,
+#ring2-btn,
+#add-me-btn,
+#add-ai-btn,
+#fog-btn,
+#ai-fog-btn,
+#reset-btn,
+#ai-control-btn {
   background: rgba(26, 18, 12, 0.55);
   border-color: var(--gold);
   color: var(--gold-soft);
@@ -481,9 +762,12 @@ button {
 #overlay.hidden,
 #error.hidden,
 #menu-home.hidden,
+#menu-mode.hidden,
+#menu-levels.hidden,
 #menu-bots.hidden,
 #menu-diff.hidden,
 #menu.hidden,
+#menu-editor.hidden,
 #menu-dev.hidden {
   display: none;
 }
@@ -749,6 +1033,8 @@ body.menu {
 }
 
 #menu-home,
+#menu-mode,
+#menu-levels,
 #menu-bots,
 #menu-diff {
   display: flex;
@@ -758,13 +1044,59 @@ body.menu {
   width: 100%;
 }
 
-#menu p {
-  margin: 0;
+.level-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.level-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 92px;
+  padding: 14px 10px;
+  touch-action: manipulation;
+  pointer-events: auto;
+  text-transform: none;
+  letter-spacing: 0.06em;
+  font-family: Cinzel, Palatino Linotype, Palatino, serif;
   color: var(--ink);
-  letter-spacing: 0.08em;
+  background: linear-gradient(180deg, #fbf6e6, #ead7b0);
+  border: 2px solid var(--gold);
+  border-radius: 10px;
+  box-shadow:
+    inset 0 0 0 1px #fff6d8,
+    0 2px 0 #8a6a2f;
+}
+
+.level-tile-num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 2px solid var(--gold);
+  border-radius: 50%;
+  font-size: 15px;
+  font-weight: 700;
+  background: rgba(255, 246, 216, 0.65);
+}
+
+.level-tile-name {
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.25;
 }
 
 #menu-home button,
+#menu-mode button,
+#menu-levels-back,
+#menu-mode-back,
 #menu-back,
 #menu-diff-back,
 .bot-picks button {
@@ -784,6 +1116,12 @@ body.menu {
   box-shadow:
     inset 0 0 0 1px #fff6d8,
     0 2px 0 #8a6a2f;
+}
+
+#menu p {
+  margin: 0;
+  color: var(--ink);
+  letter-spacing: 0.08em;
 }
 
 #overlay button,
@@ -814,6 +1152,89 @@ body.menu {
   gap: 10px;
 }
 
+#load-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #c9a56a;
+  color: var(--ink);
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+}
+
+#load-screen.hidden {
+  display: none !important;
+}
+
+.load-card {
+  width: min(92vw, 360px);
+  text-align: center;
+  padding: 28px 22px 24px;
+  border: 2px solid #8a6a2f;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #f6ead0, #e8d48a 55%, #d7b56a);
+  box-shadow: 0 10px 28px rgba(42, 24, 12, 0.28);
+}
+
+.load-kicker {
+  margin: 0 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #6b4e2a;
+}
+
+#load-title {
+  margin: 0 0 18px;
+  font-family: Cinzel, Palatino Linotype, serif;
+  font-size: clamp(22px, 6vw, 30px);
+  letter-spacing: 0.06em;
+  color: var(--ink);
+}
+
+.load-bar {
+  height: 8px;
+  margin: 0 auto 14px;
+  max-width: 220px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(59, 36, 22, 0.18);
+  border: 1px solid rgba(138, 106, 47, 0.55);
+}
+
+.load-bar-fill {
+  display: block;
+  height: 100%;
+  width: 36%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #246ed1, #4a9eff);
+  animation: load-slide 1.1s ease-in-out infinite;
+}
+
+.load-hint {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: #6b4e2a;
+}
+
+@keyframes load-slide {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+body.loading #game,
+body.loading #hud {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 body.menu #game,
 body.menu #hud {
   display: none;
@@ -825,6 +1246,133 @@ body.playing #menu {
 
 body.playing #filters {
   display: flex !important;
+}
+
+body.playing #filters.hidden {
+  display: none !important;
+}
+
+body.editing #hud > .top,
+body.editing #filters,
+body.editing #shop,
+body.editing #overlay {
+  display: none !important;
+}
+
+/* Keeps toasts above the editor bars. */
+body.editing #hud {
+  z-index: 31;
+}
+
+#menu-editor {
+  pointer-events: auto;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 240px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--text);
+}
+
+#menu-editor p {
+  margin: 0;
+  color: var(--text);
+}
+
+#editor-status {
+  color: var(--muted) !important;
+  font-size: 12px;
+}
+
+#menu-editor button {
+  width: 100%;
+  padding: 10px 14px;
+  color: var(--text);
+  background: #241a12;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+#menu-editor .dev-row button {
+  width: auto;
+}
+
+#editor {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: calc(10px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));
+  pointer-events: none;
+  font-family: Cinzel, Palatino Linotype, Palatino, serif;
+}
+
+.editor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+  background: rgba(28, 20, 14, 0.9);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  pointer-events: auto;
+}
+
+.editor-top {
+  margin-bottom: auto;
+}
+
+.editor-title {
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.editor-count,
+.editor-sel-label {
+  flex: 1;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.editor-troops {
+  min-width: 34px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+#editor button {
+  min-width: 44px;
+  padding: 8px 10px;
+  color: var(--text);
+  background: #241a12;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  touch-action: manipulation;
+}
+
+#editor button.on {
+  color: var(--ink);
+  background: linear-gradient(180deg, #f3e2b3, #d7b56a);
+  border-color: var(--gold-soft);
+}
+
+#editor button:disabled {
+  opacity: 0.4;
 }
 
 #result {
@@ -928,8 +1476,16 @@ body.playing #filters {
     border-radius: 8px;
   }
 
-  #filters .filter-btn[data-filter="all"] {
-    font-size: 12px !important;
+  #filters .chip {
+    min-height: 56px;
+    padding: 12px 16px;
+    font-size: 15px;
+  }
+
+  #filters #wall-btn {
+    min-height: 56px;
+    padding: 12px 18px;
+    font-size: 15px;
   }
 
   .bowman-dot,
@@ -1001,10 +1557,539 @@ body.playing #filters {
   }
 
   #wall-btn,
-  #path-btn {
+  #path-btn,
+  #range-btn,
+  #ring2-btn,
+  #add-me-btn,
+  #add-ai-btn,
+  #fog-btn,
+  #ai-fog-btn,
+  #reset-btn {
     padding: 14px 22px;
     font-size: 16px;
     border-radius: 8px;
     min-width: 88px;
+  }
+}
+
+/* Right-click action menu (mouse). The Wall / Spearmen / Bowmen box leaves the
+   bottom-left corner and only shows as a popup where the player right-clicked.
+   Touch screens keep it docked (no right click). */
+@media (hover: hover) and (pointer: fine) {
+  #filters:not(.ctx-open),
+  body.playing #filters:not(.ctx-open) {
+    display: none !important;
+  }
+  #filters.ctx-open,
+  body.playing #filters.ctx-open {
+    display: flex !important;
+    position: fixed;
+    left: var(--ctx-x, 0px);
+    top: var(--ctx-y, 0px);
+    bottom: auto;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px;
+    max-width: none;
+    min-width: 150px;
+    background: rgba(26, 18, 12, 0.94);
+    border: 1px solid var(--gold);
+    border-radius: 10px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    pointer-events: auto;
+    z-index: 60;
+  }
+  #filters.ctx-open #wall-btn,
+  #filters.ctx-open .chip {
+    width: 100%;
+    text-align: left;
+    border-radius: 8px;
+  }
+  #filters.ctx-open .chip.gone {
+    display: none !important;
+  }
+}
+
+/* Wall options (right-click on one of your walls). */
+#replenish-btn,
+#cancel-wall-btn {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  #filters.ctx-open.wall-mode #wall-btn,
+  #filters.ctx-open.wall-mode .chip {
+    display: none !important;
+  }
+  #filters.ctx-open.wall-mode #replenish-btn,
+  #filters.ctx-open.wall-mode #cancel-wall-btn,
+  #filters.ctx-open.base-mode #auto-transfer-btn {
+    display: block;
+    width: 100%;
+    text-align: left;
+    min-height: 40px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--gold-soft);
+    background: rgba(26, 18, 12, 0.72);
+    border: 1px solid var(--gold);
+    pointer-events: auto;
+  }
+  #filters.ctx-open.wall-mode #replenish-btn.on {
+    color: var(--ink);
+    background: linear-gradient(180deg, #f3e2b3, #d7b56a);
+  }
+}
+
+/* Radial right-click menu: centred on the cursor, round buttons on a ring.
+   Overrides the earlier list layout of #filters.ctx-open. */
+@media (hover: hover) and (pointer: fine) {
+  #filters.ctx-open,
+  body.playing #filters.ctx-open {
+    display: block !important;
+    position: fixed;
+    left: var(--ctx-x, 0px);
+    top: var(--ctx-y, 0px);
+    width: 0;
+    height: 0;
+    min-width: 0;
+    padding: 0;
+    background: none;
+    border: none;
+    box-shadow: none;
+    overflow: visible;
+  }
+  /* Soft round backdrop behind the ring, with a dot marking the cursor. */
+  #filters.ctx-open::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: calc(var(--ctx-ring, 54px) * 2 + 84px);
+    height: calc(var(--ctx-ring, 54px) * 2 + 84px);
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(26, 18, 12, 0.55) 0 55%, rgba(26, 18, 12, 0) 72%);
+    border: 1px solid rgba(215, 181, 106, 0.35);
+    pointer-events: none;
+  }
+  #filters.ctx-open::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 8px;
+    height: 8px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: var(--gold);
+    pointer-events: none;
+  }
+  #filters.ctx-open > button,
+  #filters.ctx-open #wall-btn,
+  #filters.ctx-open .chip,
+  #filters.ctx-open.wall-mode #replenish-btn,
+  #filters.ctx-open.wall-mode #cancel-wall-btn,
+  #filters.ctx-open.base-mode #auto-transfer-btn {
+    position: absolute;
+    left: var(--rx, 0px);
+    top: var(--ry, 0px);
+    width: 66px !important;
+    height: 66px;
+    min-height: 0;
+    margin: 0;
+    padding: 6px;
+    transform: translate(-50%, -50%);
+    border-radius: 50% !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    white-space: normal;
+    line-height: 1.15;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45) !important;
+    transition: transform 0.08s ease;
+  }
+  #filters.ctx-open > button:hover {
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+  #filters.ctx-open.wall-mode #wall-btn,
+  #filters.ctx-open.wall-mode .chip,
+  #filters.ctx-open .chip.gone {
+    display: none !important;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  #filters.ctx-open:not(.wall-mode) #replenish-btn,
+  #filters.ctx-open:not(.wall-mode) #cancel-wall-btn {
+    display: none !important;
+  }
+}
+
+/* Radial menu animation: buttons grow out of the cursor on open (staggered),
+   and shrink back into it on close (reverse order). */
+@media (hover: hover) and (pointer: fine) {
+  #filters.ctx-open > button,
+  #filters.ctx-open #wall-btn,
+  #filters.ctx-open .chip,
+  #filters.ctx-open.wall-mode #replenish-btn,
+  #filters.ctx-open.wall-mode #cancel-wall-btn,
+  #filters.ctx-open.base-mode #auto-transfer-btn {
+    left: 0;
+    top: 0;
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(0px, 0px) scale(0.15);
+    pointer-events: none;
+    transition:
+      transform 0.16s cubic-bezier(0.4, 0, 0.6, 1) calc(var(--ri, 0) * 22ms),
+      opacity 0.12s ease calc(var(--ri, 0) * 22ms);
+  }
+  #filters.ctx-shown > button,
+  #filters.ctx-shown #wall-btn,
+  #filters.ctx-shown .chip,
+  #filters.ctx-shown.wall-mode #replenish-btn,
+  #filters.ctx-shown.wall-mode #cancel-wall-btn {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(var(--rx, 0px), var(--ry, 0px)) scale(var(--hs, 1));
+    pointer-events: auto;
+    transition:
+      transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.25) calc(var(--i, 0) * 28ms),
+      opacity 0.12s ease calc(var(--i, 0) * 28ms);
+  }
+  #filters.ctx-shown > button:hover {
+    --hs: 1.08;
+    transform: translate(-50%, -50%) translate(var(--rx, 0px), var(--ry, 0px)) scale(var(--hs, 1));
+    transition: transform 0.08s ease;
+  }
+  #filters.ctx-open::before,
+  #filters.ctx-open::after {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.2);
+    transition: transform 0.16s ease, opacity 0.12s ease;
+  }
+  #filters.ctx-shown::before,
+  #filters.ctx-shown::after {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+    transition: transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.15), opacity 0.12s ease;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  /* The docked Wall button has a min-width that turned it into an oval here. */
+  #filters.ctx-open > button,
+  #filters.ctx-open #wall-btn {
+    min-width: 0 !important;
+    max-width: 66px;
+  }
+}
+
+/* ---------- Gold ---------- */
+
+/* Gold brought home, next to the title. */
+#gold-total {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 14px;
+  padding: 3px 10px 3px 8px;
+  border: 1px solid rgba(197, 161, 90, 0.55);
+  border-radius: 999px;
+  background: rgba(26, 18, 12, 0.6);
+  color: var(--gold-soft);
+  font-family: Cinzel, "Palatino Linotype", Palatino, serif;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  align-self: center;
+}
+#gold-total::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #f3e2b3 0 25%, #c5a15a 55%, #8a6a30 100%);
+  box-shadow: 0 0 0 1px rgba(60, 40, 12, 0.6);
+}
+
+/* Miner counter floating above an open mine. */
+#mine-counter {
+  position: fixed;
+  z-index: 40;
+  transform: translate(-50%, -100%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--gold);
+  border-radius: 999px;
+  background: rgba(26, 18, 12, 0.85);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+#mine-counter.hidden {
+  display: none;
+}
+#mine-counter .mc-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--gold);
+  background: linear-gradient(180deg, #f3e2b3, #d7b56a);
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: none;
+}
+#mine-counter .mc-btn:active {
+  transform: scale(0.92);
+}
+#mine-counter .mc-count {
+  min-width: 26px;
+  text-align: center;
+  color: var(--gold-soft);
+  font-family: Cinzel, "Palatino Linotype", Palatino, serif;
+  font-weight: 700;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+#mine-counter .mc-label {
+  color: rgba(232, 212, 138, 0.75);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  padding-right: 2px;
+}
+
+/* Auto-transfer on an owned base (right-click the fort). */
+#auto-transfer-btn {
+  display: none;
+}
+.auto-transfer-panel {
+  pointer-events: auto;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 70;
+  min-width: min(92vw, 320px);
+  padding: 14px 16px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--gold);
+  background: rgba(26, 18, 12, 0.96);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+}
+.auto-transfer-panel.hidden {
+  display: none !important;
+}
+.auto-transfer-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--gold-soft);
+  text-align: center;
+}
+.auto-transfer-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.auto-transfer-choices button {
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold-soft);
+  background: rgba(26, 18, 12, 0.72);
+  border: 1px solid var(--gold);
+}
+.auto-transfer-choices button.on {
+  color: var(--ink);
+  background: linear-gradient(180deg, #f3e2b3, #d7b56a);
+}
+.auto-transfer-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+.auto-transfer-actions button {
+  min-height: 38px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--gold);
+  color: var(--gold-soft);
+  background: rgba(26, 18, 12, 0.72);
+}
+#auto-transfer-done {
+  color: var(--ink);
+  background: linear-gradient(180deg, #f3e2b3, #d7b56a);
+}
+@media (hover: hover) and (pointer: fine) {
+  #filters.ctx-open:not(.base-mode) #auto-transfer-btn {
+    display: none !important;
+  }
+  #filters.ctx-open.base-mode:not(.wall-mode):not(.route-mode) #wall-btn,
+  #filters.ctx-open.base-mode:not(.wall-mode):not(.route-mode) .chip {
+    display: none !important;
+  }
+  #filters.ctx-open.base-mode #auto-transfer-btn {
+    display: flex;
+    color: var(--gold-soft);
+    background: rgba(26, 18, 12, 0.72);
+    border: 1px solid var(--gold);
+  }
+  #filters.ctx-open.base-mode #auto-transfer-btn.on {
+    color: var(--ink);
+    background: linear-gradient(180deg, #f3e2b3, #d7b56a);
+  }
+}
+
+/* Route options in the right-click menu (only over one of your gold routes). */
+#edit-route-btn,
+#cancel-route-btn {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  #filters.ctx-open:not(.route-mode) #edit-route-btn,
+  #filters.ctx-open:not(.route-mode) #cancel-route-btn,
+  #filters.ctx-open.route-mode #wall-btn,
+  #filters.ctx-open.route-mode .chip {
+    display: none !important;
+  }
+  #filters.ctx-open.route-mode #edit-route-btn,
+  #filters.ctx-open.route-mode #cancel-route-btn {
+    display: flex;
+    color: var(--gold-soft);
+    background: rgba(26, 18, 12, 0.72);
+    border: 1px solid var(--gold);
+  }
+}
+
+/* Update ready (dev server): press to reload with all saved changes. */
+#update-ready-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--gold);
+  background: linear-gradient(180deg, #f3e2b3, #d7b56a);
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  animation: update-glow 1.6s ease-in-out infinite;
+}
+#update-ready-btn:disabled {
+  opacity: 0.7;
+  animation: none;
+}
+#update-ready-btn .update-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--gold-soft);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+@keyframes update-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(232, 212, 138, 0.0); }
+  50% { box-shadow: 0 0 0 4px rgba(232, 212, 138, 0.35); }
+}
+
+/* ---------- Phone controls ---------- */
+
+/* Select (one-shot) and deselect, bottom right. Only on touch screens. */
+#touch-bar {
+  display: none;
+}
+@media (hover: none), (pointer: coarse) {
+  body.playing #touch-bar {
+    position: fixed;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
+    z-index: 45;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+}
+#touch-bar button {
+  min-width: 52px;
+  height: 52px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--gold);
+  background: rgba(26, 18, 12, 0.82);
+  color: var(--gold-soft);
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  touch-action: manipulation;
+}
+#touch-bar #touch-select-btn.on {
+  color: var(--ink);
+  background: linear-gradient(180deg, #f3e2b3, #d7b56a);
+  box-shadow: 0 0 0 4px rgba(232, 212, 138, 0.35);
+}
+#touch-bar #touch-deselect-btn {
+  width: 52px;
+  padding: 0;
+  font-size: 18px;
+  color: #f0a08c;
+  border-color: rgba(224, 112, 90, 0.8);
+}
+
+/* Hold menu on phones. */
+#touch-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 150px;
+  padding: 10px;
+  border: 1px solid var(--gold);
+  border-radius: 14px;
+  background: rgba(26, 18, 12, 0.92);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+#touch-menu button {
+  min-height: 46px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(197, 161, 90, 0.7);
+  background: rgba(40, 28, 18, 0.9);
+  color: var(--gold-soft);
+  font-weight: 700;
+  font-size: 14px;
+  text-align: left;
+}
+
+/* Bigger mine counter buttons for fingers. */
+@media (hover: none), (pointer: coarse) {
+  #mine-counter .mc-btn {
+    width: 44px;
+    height: 44px;
+    font-size: 22px;
   }
 }

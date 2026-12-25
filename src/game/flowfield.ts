@@ -1,4 +1,4 @@
-import { SPEAR_BASE_PAD, SOLDIER_BASE_PAD, WORLD_H, WORLD_W } from "./config";
+import { BASE_ART_FACTOR, SPEAR_BASE_PAD, SOLDIER_BASE_PAD, WORLD_H, WORLD_W } from "./config";
 import { dist, nearPoly, pointInPoly } from "./geo";
 import type { Point, Territory } from "./types";
 
@@ -25,9 +25,20 @@ function strikeR(dest: Territory): number {
   return dest.radius + SPEAR_BASE_PAD;
 }
 
+function footprintR(t: Territory, pad = SOLDIER_BASE_PAD): number {
+  let polyExt = t.radius;
+  for (const p of t.poly) polyExt = Math.max(polyExt, dist(p, t.center));
+  const art = (t.radius * BASE_ART_FACTOR) / 2 + pad;
+  return Math.max(art, polyExt + pad);
+}
+
 function onFootprint(p: Point, t: Territory): boolean {
   if (pointInPoly(p.x, p.y, t.poly)) return true;
-  return nearPoly(p, t.poly, SOLDIER_BASE_PAD);
+  if (nearPoly(p, t.poly, SOLDIER_BASE_PAD)) return true;
+  const dx = p.x - t.center.x;
+  const dy = p.y - t.center.y;
+  const r = footprintR(t);
+  return dx * dx + dy * dy <= r * r;
 }
 
 function canApproach(p: Point, t: Territory): boolean {
@@ -58,9 +69,7 @@ function clampRow(r: number): number {
 
 /** Radius that bounds `onFootprint`, so the polygon test can be skipped. */
 function footprintBound(t: Territory): number {
-  let ext = t.radius;
-  for (const p of t.poly) ext = Math.max(ext, dist(p, t.center));
-  return ext + SOLDIER_BASE_PAD + 1;
+  return footprintR(t) + 1;
 }
 
 function norm(dx: number, dy: number): Point {

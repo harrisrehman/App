@@ -1,0 +1,14 @@
+---
+description: Voice-call gameplay updates — one update per chat, parallel not queued
+alwaysApply: true
+---
+
+# Voice gameplay updates (parallel tasks)
+
+When the owner reports **gameplay or feature changes while playing** (often one at a time on a voice call):
+
+- **One update = one separate chat or agent task.** Spin up or point each item to its own conversation so work can run **in parallel**.
+- **Do not batch** multiple announced updates into a single task, todo list, or sequential queue unless the owner explicitly asks to combine them.
+- In a chat that only receives **one** of those updates, implement **just that update** (plus required version bump, tests, and build per `annex.mdc`).
+
+If the owner stacks several updates in one message, split them: finish or hand off one per task, or ask them to open one chat per item so parallel agents can run.

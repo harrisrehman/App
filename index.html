@@ -41,7 +41,7 @@
         <p class="menu-kicker">Swords · Horses · Kingdoms</p>
         <h1>FATH</h1>
         <p class="menu-tag">Rise. Build. Conquer.</p>
-        <p id="menu-ver">v0.5.306</p>
+        <p id="menu-ver">v0.5.313</p>
         <div id="menu-home">
           <button id="start-btn" type="button">Start</button>
         </div>
@@ -81,7 +81,7 @@
       <div class="top">
         <div class="brand">
           <span id="title">FATH</span>
-          <span id="version">v0.5.306</span>
+          <span id="version">v0.5.313</span>
         </div>
         <div class="actions">
           <button id="ai-control-btn" type="button" title="Take manual control of enemy bots for testing" aria-pressed="false">AI control</button>
@@ -108,6 +108,14 @@
         <button type="button" data-filter="troop" class="chip on" aria-label="Soldiers" aria-pressed="true">Spearmen</button>
         <button type="button" data-filter="gunner" class="chip on" aria-label="Bowmen" aria-pressed="true">Bowmen</button>
       </nav>
+      <div id="auto-transfer-panel" class="auto-transfer-panel hidden" hidden>
+        <p class="auto-transfer-title">Auto-transfer new units to</p>
+        <div id="auto-transfer-choices" class="auto-transfer-choices"></div>
+        <div class="auto-transfer-actions">
+          <button id="auto-transfer-done" type="button">Done</button>
+          <button id="auto-transfer-cancel" type="button">Cancel</button>
+        </div>
+      </div>
       <nav id="shop" class="bottom">
         <button id="defense-btn" type="button" disabled>
           <span class="shop-name">Bowman</span>

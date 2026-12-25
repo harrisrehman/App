@@ -616,6 +616,14 @@ export class Game {
   private defenseAlert: boolean[] = [];
   /** How many soldiers this base has already spawned, so the 70/30 mix stays even. */
   private spawnOrdinal = new Map<number, number>();
+  /** New spawns at `from` auto-march to these bases (round-robin) after eject. */
+  autoTransferTo = new Map<number, number[]>();
+  /** Source base while the destination picker is open. */
+  autoTransferPickFrom: number | null = null;
+  /** Destination picks for the open picker (other owned bases). */
+  autoTransferPickDests = new Set<number>();
+  private autoTransferSlot = new Map<number, number>();
+  private spawnAutoTransfer = new Set<number>();
 
   constructor(seed = Date.now(), bots = 1, difficulty: Difficulty = "medium", level = 1) {
     this.level = Math.max(1, level);
@@ -670,9 +678,117 @@ export class Game {
     nextSoldierId = 1;
     nextWallId = 1;
     this.spawnOrdinal.clear();
+    this.autoTransferTo.clear();
+    this.autoTransferPickFrom = null;
+    this.autoTransferPickDests.clear();
+    this.autoTransferSlot.clear();
+    this.spawnAutoTransfer.clear();
     this.defenseAlert = [];
     this.seedOwned();
     this.openEyes();
+  }
+
+  /** Bases you can command right now (player, or one bot in AI-control test). */
+  commandBases(): Territory[] {
+    return this.territories.filter((t) => this.ownsCommand(t.owner));
+  }
+
+  autoTransferDestOptions(fromId: number): number[] {
+    return this.commandBases()
+      .map((t) => t.id)
+      .filter((id) => id !== fromId);
+  }
+
+  autoTransferActive(fromId: number): boolean {
+    const list = this.autoTransferTo.get(fromId);
+    return !!list?.length;
+  }
+
+  clearAutoTransfer(fromId: number): void {
+    this.autoTransferTo.delete(fromId);
+    this.autoTransferSlot.delete(fromId);
+    if (this.autoTransferPickFrom === fromId) this.cancelAutoTransferPick();
+  }
+
+  cancelAutoTransferPick(): void {
+    this.autoTransferPickFrom = null;
+    this.autoTransferPickDests.clear();
+  }
+
+  /**
+   * Turn auto-transfer on (picker or instant when only one other base) or off if already on.
+   * Caller shows the destination picker when this returns `"pick"`.
+   */
+  toggleAutoTransferSetup(fromId: number): "off" | "pick" | "done" {
+    const from = this.territories[fromId];
+    if (!from || !this.ownsCommand(from.owner)) return "off";
+    if (this.autoTransferActive(fromId)) {
+      this.clearAutoTransfer(fromId);
+      return "off";
+    }
+    const others = this.autoTransferDestOptions(fromId);
+    if (others.length < 1) return "off";
+    if (others.length === 1) {
+      this.autoTransferTo.set(fromId, [others[0]]);
+      this.autoTransferSlot.set(fromId, 0);
+      return "done";
+    }
+    this.autoTransferPickFrom = fromId;
+    this.autoTransferPickDests.clear();
+    return "pick";
+  }
+
+  toggleAutoTransferPickDest(toId: number): boolean {
+    const fromId = this.autoTransferPickFrom;
+    if (fromId == null || fromId === toId) return false;
+    if (!this.autoTransferDestOptions(fromId).includes(toId)) return false;
+    if (this.autoTransferPickDests.has(toId)) this.autoTransferPickDests.delete(toId);
+    else this.autoTransferPickDests.add(toId);
+    return true;
+  }
+
+  commitAutoTransferPick(): boolean {
+    const fromId = this.autoTransferPickFrom;
+    if (fromId == null || this.autoTransferPickDests.size < 1) return false;
+    const list = [...this.autoTransferPickDests];
+    this.autoTransferTo.set(fromId, list);
+    this.autoTransferSlot.set(fromId, 0);
+    this.autoTransferPickFrom = null;
+    this.autoTransferPickDests.clear();
+    this.notice = "Auto-transfer on.";
+    return true;
+  }
+
+  autoTransferMenuLabel(fromId: number): string {
+    return this.autoTransferActive(fromId) ? "Auto-transfer: On" : "Auto-transfer to";
+  }
+
+  baseMenuIndex(id: number): number {
+    return this.commandBases().findIndex((t) => t.id === id);
+  }
+
+  private nextAutoTransferDest(fromId: number): number | null {
+    const list = this.autoTransferTo.get(fromId);
+    if (!list?.length) return null;
+    const slot = this.autoTransferSlot.get(fromId) ?? 0;
+    const pick = list[slot % list.length];
+    this.autoTransferSlot.set(fromId, slot + 1);
+    return pick ?? null;
+  }
+
+  private trySpawnAutoTransfer(s: Soldier): void {
+    if (s.kind !== "troop" || s.wallId != null) return;
+    const toId = this.nextAutoTransferDest(s.homeId);
+    if (toId == null || toId === s.homeId) return;
+    const to = this.territories[toId];
+    const home = this.territories[s.homeId];
+    if (!to || !home || !this.ownsCommand(home.owner) || !this.ownsCommand(to.owner)) {
+      this.autoTransferTo.delete(s.homeId);
+      this.autoTransferSlot.delete(s.homeId);
+      return;
+    }
+    this.launchMarch(s, toId);
+    this.syncTroops();
   }
 
   private openEyes(): void {
@@ -855,6 +971,21 @@ export class Game {
       return [...homes];
     }
     return [...this.selected];
+  }
+
+  /** Fort ring highlight when more than half of the send pool at this base is selected. */
+  baseHighlighted(id: number): boolean {
+    const pool = this.sendPool(id, "all").filter((s) => this.unitSendable(s));
+    if (pool.length === 0) return false;
+    let selectedCount: number;
+    if (this.picked.size > 0) {
+      selectedCount = pool.filter((s) => this.picked.has(s.id)).length;
+    } else if (this.selected.has(id)) {
+      selectedCount = pool.length;
+    } else {
+      return false;
+    }
+    return selectedCount > pool.length / 2;
   }
 
   /**
@@ -2400,6 +2531,7 @@ export class Game {
     if (aim) this.faceToward(born, aim.x, aim.y);
     else this.faceOutward(born, base);
     this.soldiers.push(born);
+    this.spawnAutoTransfer.add(born.id);
   }
 
   private spawnGunner(base: Territory): void {
@@ -2845,6 +2977,7 @@ export class Game {
             else this.faceOutward(s, home);
           }
         }
+        if (this.spawnAutoTransfer.delete(s.id)) this.trySpawnAutoTransfer(s);
       }
       return;
     }
