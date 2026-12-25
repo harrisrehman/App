@@ -22,6 +22,9 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: android-actions/setup-android@v3
+        with:
+          # The old "tools" package is gone from the SDK repo; installing it fails the job.
+          packages: platform-tools
       - run: npm ci
       - run: npm run build
       - run: npx cap sync android
