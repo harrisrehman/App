@@ -68,12 +68,17 @@ export function distToSeg(p: Point, a: Point, b: Point): number {
 }
 
 export function pathHits(path: Point[], p: Point, radius: number): boolean {
-  if (path.length === 0) return false;
-  if (path.length === 1) return dist(path[0], p) <= radius;
+  return distToPath(path, p) <= radius;
+}
+
+export function distToPath(path: Point[], p: Point): number {
+  if (path.length === 0) return Infinity;
+  if (path.length === 1) return dist(path[0], p);
+  let best = Infinity;
   for (let i = 1; i < path.length; i++) {
-    if (distToSeg(p, path[i - 1], path[i]) <= radius) return true;
+    best = Math.min(best, distToSeg(p, path[i - 1], path[i]));
   }
-  return false;
+  return best;
 }
 
 export function closePath(path: Point[]): Point[] {

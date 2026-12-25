@@ -81,6 +81,8 @@ function mountAudio(el: HTMLAudioElement): HTMLAudioElement {
   el.loop = false;
   el.addEventListener("ended", () => {
     el.currentTime = THEME_START;
+    // Loop (menu and match alike); only the current player, only in the foreground.
+    if (!appActive || el !== audio) return;
     void el.play().catch(() => {
       /* needs tap */
     });
@@ -90,6 +92,7 @@ function mountAudio(el: HTMLAudioElement): HTMLAudioElement {
   el.setAttribute("playsinline", "");
   el.style.display = "none";
   const old = document.getElementById(THEME_ID);
+  if (old instanceof HTMLMediaElement) old.pause();
   old?.remove();
   document.body.appendChild(el);
   return track(el);
@@ -175,8 +178,9 @@ function ensureAudio(): HTMLAudioElement {
   return audio;
 }
 
+/** One continuous track: same level on the menu and in a match. */
 function goal(): number {
-  if (!menuOn || !appActive) return 0;
+  if (!appActive) return 0;
   return 0.72;
 }
 
@@ -187,12 +191,23 @@ function tickFade(): void {
   const next = audio.volume + (want > audio.volume ? step : -step);
   if (Math.abs(next - want) < 0.06) {
     audio.volume = want;
-    if (want === 0) audio.pause();
+    if (want === 0) pauseAll();
     fade = null;
     return;
   }
   audio.volume = Math.max(0, Math.min(1, next));
   fade = window.setTimeout(tickFade, 40);
+}
+
+/** Pause every theme player, including strays left by reloads or source retries. */
+function pauseAll(): void {
+  for (const el of players()) el.pause();
+  audio?.pause();
+}
+
+/** Only the current player may sound; anything else tracked is a leftover. */
+function silenceStrays(): void {
+  for (const el of players()) if (el !== audio) el.pause();
 }
 
 function startFade(): void {
@@ -201,14 +216,20 @@ function startFade(): void {
   fade = window.setTimeout(tickFade, 16);
 }
 
+/**
+ * Keep the theme going. Already playing: nothing changes (no restart, no jump);
+ * paused: resume from where it stopped. Only a fresh track skips the intro.
+ */
 function playNow(): void {
   const a = ensureAudio();
-  if (!menuOn || !appActive) return;
+  silenceStrays();
+  if (!appActive) return;
   skipIntro(a);
-  a.volume = 0.72;
-  void a.play().catch(() => {
-    /* needs tap */
-  });
+  if (a.paused) {
+    void a.play().catch(() => {
+      /* needs tap */
+    });
+  }
   startFade();
 }
 
@@ -220,7 +241,7 @@ function onBackground(): void {
 
 function onForeground(): void {
   appActive = true;
-  if (menuOn) playNow();
+  playNow();
 }
 
 function bindLifecycle(): void {
@@ -254,9 +275,10 @@ export function themeToMenu(): void {
   playNow();
 }
 
+/** The menu theme carries on into the match, uninterrupted. */
 export function themeToMatch(): void {
   menuOn = false;
-  startFade();
+  playNow();
 }
 
 export function stopTheme(): void {

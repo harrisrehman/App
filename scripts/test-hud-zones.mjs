@@ -1,10 +1,10 @@
 const WORLD_W = 1920;
 const WORLD_H = 1080;
 const BASE_RADIUS = 32;
-const PERIMETER_PAD = 17.6;
+const PERIMETER_PAD = 25.6;
 
 function ringRadius(baseRadius) {
-  return (baseRadius + PERIMETER_PAD) * 1.25;
+  return (baseRadius + PERIMETER_PAD) * 1.4;
 }
 
 const HUD_BASE_PAD = ringRadius(BASE_RADIUS) + 14;
@@ -61,7 +61,7 @@ function fitCamera(w, h) {
   return {
     scale,
     ox: (w - worldW) / 2,
-    oy: worldH < h ? 0 : (h - worldH) / 2,
+    oy: (h - worldH) / 2,
     worldH,
   };
 }
@@ -121,6 +121,14 @@ function pointInHudZone(p, pad = HUD_BASE_PAD, zones = collectHudRects()) {
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
+
+function axisOffset(offset, view, span) {
+  if (span <= view) return (view - span) / 2;
+  return Math.max(view - span, Math.min(0, offset));
+}
+assert(axisOffset(0, 1920, 1849) === (1920 - 1849) / 2, "fitted map stays centered instead of shifting right");
+assert(axisOffset(40, 400, 800) === 0, "zoomed view stays inside the left edge");
+assert(axisOffset(-999, 400, 800) === -400, "zoomed view stays inside the right edge");
 
 const zones = collectHudRects();
 assert(zones.length >= 3, "expected HUD exclusion zones");

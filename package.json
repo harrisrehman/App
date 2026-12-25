@@ -1,6 +1,6 @@
 {
   "name": "annex",
-  "version": "0.5.306",
+  "version": "0.5.344",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,7 @@
     "build": "npm run version:write && tsc --noEmit && vite build && node scripts/inline-dist.mjs",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
-    "test": "tsc --noEmit && node scripts/test-engine.mjs && node scripts/test-grid.mjs && node scripts/test-flowfield.mjs && node scripts/test-version.mjs && node scripts/test-map.mjs && npx --yes tsx scripts/test-map-gen.mjs && node scripts/test-levels.mjs && node scripts/test-wall.mjs && node scripts/test-select.mjs && node scripts/test-ai.mjs && node scripts/test-hud-zones.mjs && node scripts/test-fog.mjs",
+    "test": "tsc --noEmit && node scripts/test-engine.mjs && node scripts/test-grid.mjs && node scripts/test-flowfield.mjs && node scripts/test-version.mjs && node scripts/test-map.mjs && npx --yes tsx scripts/test-map-gen.mjs && node scripts/test-levels.mjs && node scripts/test-wall.mjs && node scripts/test-select.mjs && node scripts/test-ai.mjs && npx --yes tsx scripts/test-ai-home.mjs && npx --yes tsx scripts/test-strikes.mjs && npx --yes tsx scripts/test-gang.mjs && node scripts/test-hud-zones.mjs && node scripts/test-fog.mjs",
     "cap:sync": "npm run build && node scripts/sync-android-version.mjs && npx cap sync android"
   },
   "devDependencies": {

@@ -1,0 +1,13 @@
+---
+description: Do not open the game in the Cursor browser unless a chat actually needs it
+alwaysApply: true
+---
+
+# Do not open the game in the browser
+
+The owner does not want the game launched in the Cursor browser.
+
+- Do not navigate to, preview, or screenshot the running game to "verify" a change.
+- Tests, typecheck, and reading the code are enough unless the browser is required.
+- Open it only when the user asks, or when the bug cannot be checked any other way. Say why before you do.
+- Do not start a dev server or preview just to look at the page.

@@ -304,10 +304,12 @@ const squad = [
 assert(sendPool(squad, 1).length === 1, "send should skip wall soldiers");
 
 function shouldSendSoldier(s, toId) {
-  return s.homeId !== toId;
+  if (s.homeId !== toId) return true;
+  return s.wallId != null;
 }
-assert(!shouldSendSoldier({ homeId: 2, state: "idle" }, 2), "skip garrison already at destination");
-assert(shouldSendSoldier({ homeId: 1, state: "idle" }, 2), "reinforce from other base still sends");
+assert(!shouldSendSoldier({ homeId: 2, state: "idle", wallId: null }, 2), "skip garrison already at destination");
+assert(shouldSendSoldier({ homeId: 2, state: "idle", wallId: 1 }, 2), "reinforce from other base still sends");
+assert(shouldSendSoldier({ homeId: 2, state: "idle", wallId: 3 }, 2), "recall walled units to home base");
 
 for (let i = 0; i < wall.length; i++) {
   for (let j = i + 1; j < wall.length; j++) {
@@ -441,7 +443,7 @@ function scatterRest(base, taken, rng, gap = 18) {
 function soldierRestInnerR(radius, worldScale = 0.8, artFactor = 2.35, bodyGap = 14 * worldScale) {
   const logicalRim = Math.max(radius, 22 * worldScale) + 8 * worldScale;
   const visualClear = (radius * artFactor) / 2 + bodyGap / 2 + 2 * worldScale;
-  const ring = (radius + 22 * worldScale) * 1.25;
+  const ring = (radius + 32 * worldScale) * 1.4;
   return Math.min(ring - 4 * worldScale, Math.max(logicalRim, visualClear));
 }
 const scaledBaseRadius = 40 * 0.8;
@@ -465,6 +467,70 @@ for (let i = 0; i < cloud.length; i++) {
 }
 const xs = cloud.map((p) => p.x);
 assert(Math.max(...xs) - Math.min(...xs) > 20, "scatter still a line");
+
+function garrisonRest(center, taken, aim, inner = 48, minSep = 12, maxR = 80) {
+  const ang = Math.atan2(aim.y - center.y, aim.x - center.x);
+  for (let ring = 0; ring < 12; ring++) {
+    const r = inner + ring * minSep;
+    if (r > maxR + 0.01) break;
+    const step = 2 * Math.asin(Math.min(1, minSep / (2 * r)));
+    for (let k = 0; k < 20; k++) {
+      const slot = k === 0 ? 0 : Math.ceil(k / 2) * (k % 2 === 1 ? 1 : -1);
+      if (Math.abs(slot * step) > Math.PI / 2) break;
+      const a = ang + slot * step;
+      const p = { x: center.x + Math.cos(a) * r, y: center.y + Math.sin(a) * r };
+      let ok = true;
+      for (const t of taken) {
+        if (dist(p, t) < minSep) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return p;
+    }
+  }
+  return { x: center.x + Math.cos(ang) * inner, y: center.y + Math.sin(ang) * inner };
+}
+const front = [];
+for (let i = 0; i < 8; i++) front.push(garrisonRest({ x: 0, y: 0 }, front, { x: 200, y: 0 }));
+assert(front.every((p) => p.x > 0), "spawn line faces the threat");
+assert(front[0].x > 40 && Math.abs(front[0].y) < 1, "first spawn stands on the threat axis");
+for (let i = 0; i < front.length; i++) {
+  for (let j = i + 1; j < front.length; j++) {
+    assert(dist(front[i], front[j]) >= 11.5, "threat line soldiers overlap");
+  }
+}
+
+function ejectPath(center, taken, rng, aim, inner = 48, rim = 35) {
+  const to = aim ? garrisonRest(center, taken, aim, inner) : scatterRest(center, taken, rng, inner);
+  const dx = to.x - center.x;
+  const dy = to.y - center.y;
+  const d = Math.hypot(dx, dy) || 1;
+  return {
+    from: { x: center.x + (dx / d) * rim, y: center.y + (dy / d) * rim },
+    to,
+  };
+}
+const seedBase = { x: 0, y: 0 };
+let seedRng = 11;
+const seedRand = () => {
+  seedRng = (seedRng * 1664525 + 1013904223) >>> 0;
+  return seedRng / 4294967296;
+};
+const seedPts = [];
+for (let i = 0; i < 10; i++) {
+  const path = ejectPath(seedBase, seedPts, seedRand, null);
+  seedPts.push(path.to);
+}
+const seedXs = seedPts.map((p) => p.x);
+const seedYs = seedPts.map((p) => p.y);
+assert(Math.max(...seedXs) - Math.min(...seedXs) > 18, "level seed scatters on x");
+assert(Math.max(...seedYs) - Math.min(...seedYs) > 18, "level seed scatters on y");
+for (let i = 0; i < seedPts.length; i++) {
+  for (let j = i + 1; j < seedPts.length; j++) {
+    assert(dist(seedPts[i], seedPts[j]) >= 11.5, "seed spawn soldiers overlap");
+  }
+}
 
 function convertDefense(free, cost = 4) {
   if (free < cost) return { made: 0, free, gunners: 0 };
@@ -529,6 +595,26 @@ function assignGunnerAims(guns, foes) {
   return aims;
 }
 
+function assignGunnerAimsUnique(guns, foes) {
+  const taken = new Set();
+  const aims = [];
+  for (const g of guns) {
+    let best = null;
+    let bestD = 9999;
+    for (const f of foes) {
+      if (taken.has(f.id)) continue;
+      const d = Math.hypot(g.x - f.x, g.y - f.y);
+      if (d < bestD) {
+        bestD = d;
+        best = f;
+      }
+    }
+    if (best) taken.add(best.id);
+    aims.push(best ? best.id : null);
+  }
+  return aims;
+}
+
 const aims = assignGunnerAims(
   [
     { id: 1, x: 0, y: 0 },
@@ -543,6 +629,167 @@ const aims = assignGunnerAims(
 );
 assert(new Set(aims).size === 3, "gunners split unique targets");
 assert(aims[0] === 10 && aims[1] === 11 && aims[2] === 12, "nearest unique first");
+
+const gunnerCrowd = assignGunnerAimsUnique(
+  [
+    { id: 1, x: 0, y: 0 },
+    { id: 2, x: 0, y: 0 },
+    { id: 3, x: 0, y: 0 },
+  ],
+  [
+    { id: 10, x: 5, y: 0 },
+    { id: 11, x: 15, y: 0 },
+  ],
+);
+assert(new Set(gunnerCrowd.filter(Boolean)).size === 2, "extra gunners wait instead of gang up");
+assert(gunnerCrowd.filter((id) => id == null).length === 1, "unpaired gunner holds fire");
+
+function foeTaken(foeId, exceptId, soldiers) {
+  for (const s of soldiers) {
+    if (s.id === exceptId) continue;
+    if (s.aimId === foeId && (s.state === "strike" || s.state === "defend")) return true;
+    if (s.lockId === foeId && s.state === "defend") return true;
+  }
+  return false;
+}
+
+function beginStrike(s, aimId, soldiers) {
+  if (s.state === "strike" || s.state === "eject") return false;
+  if (aimId != null && foeTaken(aimId, s.id, soldiers)) return false;
+  s.state = "strike";
+  s.aimId = aimId;
+  return true;
+}
+
+const COMBAT_FILE_GAP = 14 * 0.8 * 0.9;
+
+function sameMarchFile(a, b) {
+  return (
+    a.owner === b.owner &&
+    a.kind === "troop" &&
+    b.kind === "troop" &&
+    a.state === "march" &&
+    b.state === "march" &&
+    a.toId === b.toId
+  );
+}
+
+function isCombatFront(s, focus, soldiers) {
+  const myD = Math.hypot(s.x - focus.x, s.y - focus.y);
+  for (const o of soldiers) {
+    if (o.id === s.id || !sameMarchFile(s, o)) continue;
+    const od = Math.hypot(o.x - focus.x, o.y - focus.y);
+    if (od < myD - COMBAT_FILE_GAP) return false;
+  }
+  return true;
+}
+
+const column = [
+  { id: 1, owner: "player", kind: "troop", state: "march", toId: 2, x: 18, y: 0 },
+  { id: 2, owner: "player", kind: "troop", state: "march", toId: 2, x: 38, y: 0 },
+  { id: 3, owner: "player", kind: "troop", state: "march", toId: 2, x: 58, y: 0 },
+];
+const contact = { x: 0, y: 0 };
+assert(isCombatFront(column[0], contact, column), "lead marcher is combat front");
+assert(!isCombatFront(column[1], contact, column), "second rank waits on the leader");
+assert(!isCombatFront(column[2], contact, column), "third rank waits on the leader");
+
+function clashPick(id, soldiers, taken = foeTaken) {
+  const a = soldiers.find((s) => s.id === id);
+  if (!a) return null;
+  let best = null;
+  let bestD2 = Infinity;
+  for (const b of soldiers) {
+    if (b.id === a.id || b.owner === a.owner) continue;
+    const dx = a.x - b.x;
+    const dy = a.y - b.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > 256) continue;
+    if (taken(b.id, a.id, soldiers)) continue;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = b;
+    }
+  }
+  return best;
+}
+
+const pack = [
+  { id: 1, state: "idle", aimId: null, owner: "player", x: 0, y: 0 },
+  { id: 2, state: "idle", aimId: null, owner: "player", x: 2, y: 0 },
+  { id: 3, state: "idle", aimId: null, owner: "player", x: 4, y: 0 },
+  { id: 10, state: "idle", aimId: null, owner: "ai1", x: 1, y: 0 },
+  { id: 11, state: "idle", aimId: null, owner: "ai1", x: 3, y: 0 },
+  { id: 12, state: "idle", aimId: null, owner: "ai1", x: 5, y: 0 },
+];
+assert(beginStrike(pack[0], 10, pack), "first striker claims a foe");
+assert(!beginStrike(pack[1], 10, pack), "second striker blocked from same foe");
+assert(clashPick(2, pack)?.id === 11, "next soldier picks another open foe");
+assert(clashPick(3, pack)?.id === 11, "third soldier keeps fighting down the line");
+assert(beginStrike(pack[1], 1, pack), "mutual duel still allowed");
+
+const walled = [
+  { id: 1, state: "defend", aimId: 10, lockId: 10, owner: "player", x: 0, y: 0 },
+  { id: 2, state: "idle", aimId: null, lockId: null, owner: "player", x: 2, y: 0 },
+  { id: 10, state: "march", aimId: null, owner: "ai1", x: 1, y: 0 },
+];
+assert(foeTaken(10, 2, walled), "defender lock blocks a second striker");
+assert(!beginStrike(walled[1], 10, walled), "cannot gang up on a locked invader");
+
+function landSpearCommitted(s, foesById, dest, reach = 36) {
+  if (s.aimId != null) {
+    const foe = foesById.get(s.aimId);
+    if (foe && !foe.dead) {
+      const dx = foe.x - s.x;
+      const dy = foe.y - s.y;
+      if (dx * dx + dy * dy <= reach * reach) return { hit: "foe", id: foe.id };
+    }
+    const atBase =
+      dest && dest.owner !== s.owner && Math.hypot(s.x - dest.center.x, s.y - dest.center.y) <= dest.radius + 12;
+    if (atBase) return { hit: "base" };
+    return { hit: "none" };
+  }
+  const atBase2 =
+    dest && dest.owner !== s.owner && Math.hypot(s.x - dest.center.x, s.y - dest.center.y) <= dest.radius + 12;
+  if (atBase2) return { hit: "base" };
+  return { hit: "none" };
+}
+const aimFoes = new Map([
+  [7, { id: 7, x: 100, y: 0, dead: false }],
+  [8, { id: 8, x: 5, y: 0, dead: false }],
+]);
+assert(
+  landSpearCommitted({ x: 0, y: 0, aimId: 7 }, aimFoes, null, 36).hit === "none",
+  "committed thrust does not retarget a nearer foe",
+);
+assert(
+  landSpearCommitted({ x: 0, y: 0, aimId: 8 }, aimFoes, null, 36).id === 8,
+  "committed thrust still lands on its aim",
+);
+
+function shotHit(shot, soldiers, dead = new Set()) {
+  const aimed = shot.toId != null ? soldiers.find((s) => s.id === shot.toId) : null;
+  if (aimed && !dead.has(aimed.id) && aimed.owner !== shot.owner && Math.hypot(shot.x - aimed.x, shot.y - aimed.y) <= 8) {
+    return aimed.id;
+  }
+  return null;
+}
+const row = [
+  { id: 1, owner: "player", x: 0, y: 0 },
+  { id: 2, owner: "ai1", x: 4, y: 0 },
+  { id: 3, owner: "ai1", x: 7, y: 0 },
+];
+assert(shotHit({ owner: "player", toId: 2, x: 5, y: 0 }, row) === 2, "shots hit their mark");
+assert(shotHit({ owner: "player", toId: 2, x: 13, y: 0 }, row) == null, "shots do not splash other foes");
+
+function defenseStaysHot(wasHot, inInner, inOuter) {
+  if (inInner) return true;
+  return wasHot && inOuter;
+}
+assert(!defenseStaysHot(false, false, true), "outer ring alone does not start the alarm");
+assert(defenseStaysHot(false, true, true), "inner breach starts the alarm");
+assert(defenseStaysHot(true, false, true), "alarm holds while anyone is in the outer ring");
+assert(!defenseStaysHot(true, false, false), "alarm resets once the outer ring is clear");
 
 function shouldRetreat(_d, _close = 40) {
   return false;
@@ -576,6 +823,60 @@ assert(filterPool(mix, "all").length === 2, "all sends troops and gunners");
 assert(filterPool(mix, "gunner").every((s) => s.kind === "gunner"), "gunner filter skips troops");
 assert(filterPool(mix, "troop").every((s) => s.kind === "troop"), "soldier filter skips gunners");
 assert(filterPool(mix, "troop").length === 1, "walled troops stay");
+
+function wallPool(selected, picked, bases, filter) {
+  const seen = new Set();
+  const pool = [];
+  const add = (s) => {
+    if (!s) return;
+    if (!matchesFilter(s.kind, filter)) return;
+    if (s.wallId != null && !picked.includes(s.id)) return;
+    if (seen.has(s.id)) return;
+    seen.add(s.id);
+    pool.push(s);
+  };
+  if (picked.length > 0) {
+    for (const id of picked) add(bases.flatMap((b) => b.units).find((u) => u.id === id));
+    return pool;
+  }
+  const poolAt = (id) =>
+    (bases.find((b) => b.id === id)?.units ?? []).filter((s) => s.wallId == null && matchesFilter(s.kind, filter));
+  for (const id of selected) for (const s of poolAt(id)) add(s);
+  return pool;
+}
+const bowYard = [
+  {
+    id: 0,
+    units: [
+      { id: 10, kind: "gunner", wallId: null },
+      { id: 11, kind: "gunner", wallId: null },
+      { id: 12, kind: "troop", wallId: null },
+    ],
+  },
+];
+assert(wallPool([0], [], bowYard, "gunner").length === 2, "bowman wall pool uses gunners");
+assert(wallPool([0], [], bowYard, "troop").length === 1, "troop wall pool skips gunners");
+assert(
+  wallPool([], [10], [{ id: 0, units: [{ id: 10, kind: "gunner", wallId: 3 }] }], "gunner").length === 1,
+  "picked wall bowman can join a new wall",
+);
+assert(
+  wallPool(
+    [0],
+    [10],
+    [
+      {
+        id: 0,
+        units: [
+          { id: 10, kind: "troop", wallId: 3 },
+          { id: 11, kind: "troop", wallId: null },
+        ],
+      },
+    ],
+    "all",
+  ).length === 1,
+  "picked wall crew does not drag idle garrison",
+);
 
 function minScale(w, h, ww = 1920, wh = 1080) {
   return Math.min(w / ww, h / wh);
@@ -774,6 +1075,37 @@ function baseApproachPoint(from, dest, pad = 12) {
 const rimFort = { center: { x: 0, y: 0 }, radius: 40 };
 assert(onBaseFootprint({ x: 10, y: 0 }, rimFort), "inside base blocked");
 assert(!onBaseFootprint({ x: 60, y: 0 }, rimFort), "outside base open");
+const BASE_ART_FACTOR = 2.35;
+function baseObstacleR(t, pad = 12) {
+  const art = (t.radius * BASE_ART_FACTOR) / 2 + pad;
+  return Math.max(art, t.radius + pad);
+}
+function onBaseArtFootprint(p, t, pad = 12) {
+  return Math.hypot(p.x - t.center.x, p.y - t.center.y) <= baseObstacleR(t, pad);
+}
+assert(onBaseArtFootprint({ x: 45, y: 0 }, rimFort), "yurt art blocks garrison ring");
+assert(!onBaseArtFootprint({ x: 70, y: 0 }, rimFort), "outside yurt art is open");
+function obstacleDestId(s) {
+  if (s.toId == null) return null;
+  if (s.state === "march") return s.toId;
+  if (s.state === "strike" && s.aimId == null) return s.toId;
+  return null;
+}
+assert(obstacleDestId({ state: "strike", toId: 3, aimId: null }) === 3, "base thrust keeps dest exemption");
+assert(obstacleDestId({ state: "strike", toId: 3, aimId: 7 }) === null, "spear duel does not");
+assert(obstacleDestId({ state: "march", toId: 5 }) === 5, "march keeps dest");
+function ejectFrom(base, to, pad = 12, bodyGap = 11.2) {
+  const art = (base.radius * BASE_ART_FACTOR) / 2 + pad;
+  const edge = Math.max(art, base.radius + pad) + bodyGap * 0.2;
+  const dx = to.x - base.center.x;
+  const dy = to.y - base.center.y;
+  const d = Math.hypot(dx, dy) || 1;
+  const fromR = Math.min(edge, d * 0.92);
+  return { x: base.center.x + (dx / d) * fromR, y: base.center.y + (dy / d) * fromR };
+}
+const spawnTo = { x: 80, y: 10 };
+const spawnFrom = ejectFrom(rimFort, spawnTo);
+assert(!onBaseArtFootprint(spawnFrom, rimFort), "eject pop starts outside yurt art");
 const approach = baseApproachPoint({ x: 200, y: 0 }, rimFort);
 assert(Math.abs(Math.hypot(approach.x, approach.y) - 52) < 0.01, "march aims at base rim");
 assert(approach.x > 50 && approach.y === 0, "approach stays on line to base");

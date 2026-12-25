@@ -5,6 +5,7 @@ import {
   COMBAT_FILE_GAP,
   DEFENSE_OUTER_MUL,
   FIGHT_RADIUS,
+  DUEL_RANGE,
   POP_CAP,
   POP_LIFE,
   RELAX_ITERS,
@@ -22,6 +23,11 @@ import {
   STROKE_MIN_STEP,
   DEFENSE_COST,
   DEFENSE_FIRE,
+  KILL_EXTRA_CHANCE,
+  KILL_HITS,
+  BLOCK_LEAD,
+  COMBAT,
+  TIE_SECS,
   DEFENSE_HIT,
   DEFENSE_SHOT_SPEED,
   GUNNER_BARREL,
@@ -252,6 +258,9 @@ function away(s: Soldier): boolean {
   return s.state === "march" || s.state === "strike" || s.state === "mine";
 }
 
+/** Most units of one side attacking the same enemy at once. */
+const GANG_MAX = 2;
+
 /** A miner inside the mine: unseen, untouchable, takes no room. */
 function insideMine(s: Soldier): boolean {
   return s.mine?.phase === "dig";
@@ -259,6 +268,8 @@ function insideMine(s: Soldier): boolean {
 
 /** Miners react to foes this close (fall back with gold, or fight). */
 const MINER_THREAT_R = FIGHT_RADIUS * 5;
+/** A wall's back-rank soldier fights foes this close to it (front rank covers the rest). */
+const WALL_BACK_REACH = FIGHT_RADIUS * 4;
 /** A carrier this close to a foe cannot get away: it drops the gold and fights. */
 const MINER_CAUGHT_R = FIGHT_RADIUS * 2.2;
 /** Miners go pick up dropped gold within this range. */
@@ -597,10 +608,14 @@ export class Game {
   private nearRelax: number[] = [];
   /** foeId -> the one soldier fighting/locking it, or -1 when 2+ are. See foeTaken. */
   private claims = new Map<number, number>();
+  /** foeId -> units with a spear in it right now (see GANG_MAX). */
+  private strikers = new Map<number, number[]>();
   /** Per-tick caches (keyed by tickNo) for scans many soldiers repeat each tick. */
   private tickNo = 0;
   private restCache = new Map<number, { tick: number; ids: number[]; pts: Point[] }>();
   private wallThreatCache = new Map<number, { tick: number; foes: Soldier[] }>();
+  /** Per wall: crew picked to answer the current attack (closest first). */
+  private wallEngaged = new Map<number, Set<number>>();
   private defendCache = new Map<number, { tick: number; foes: Soldier[] }>();
   private fileCache: { tick: number; files: Map<string, Soldier[]> } = { tick: -1, files: new Map() };
   private nearClash: number[] = [];
@@ -616,6 +631,14 @@ export class Game {
   private defenseAlert: boolean[] = [];
   /** How many soldiers this base has already spawned, so the 70/30 mix stays even. */
   private spawnOrdinal = new Map<number, number>();
+  /** New spawns at `from` auto-march to these bases (round-robin) after eject. */
+  autoTransferTo = new Map<number, number[]>();
+  /** Source base while the destination picker is open. */
+  autoTransferPickFrom: number | null = null;
+  /** Destination picks for the open picker (other owned bases). */
+  autoTransferPickDests = new Set<number>();
+  private autoTransferSlot = new Map<number, number>();
+  private spawnAutoTransfer = new Set<number>();
 
   constructor(seed = Date.now(), bots = 1, difficulty: Difficulty = "medium", level = 1) {
     this.level = Math.max(1, level);
@@ -670,9 +693,117 @@ export class Game {
     nextSoldierId = 1;
     nextWallId = 1;
     this.spawnOrdinal.clear();
+    this.autoTransferTo.clear();
+    this.autoTransferPickFrom = null;
+    this.autoTransferPickDests.clear();
+    this.autoTransferSlot.clear();
+    this.spawnAutoTransfer.clear();
     this.defenseAlert = [];
     this.seedOwned();
     this.openEyes();
+  }
+
+  /** Bases you can command right now (player, or one bot in AI-control test). */
+  commandBases(): Territory[] {
+    return this.territories.filter((t) => this.ownsCommand(t.owner));
+  }
+
+  autoTransferDestOptions(fromId: number): number[] {
+    return this.commandBases()
+      .map((t) => t.id)
+      .filter((id) => id !== fromId);
+  }
+
+  autoTransferActive(fromId: number): boolean {
+    const list = this.autoTransferTo.get(fromId);
+    return !!list?.length;
+  }
+
+  clearAutoTransfer(fromId: number): void {
+    this.autoTransferTo.delete(fromId);
+    this.autoTransferSlot.delete(fromId);
+    if (this.autoTransferPickFrom === fromId) this.cancelAutoTransferPick();
+  }
+
+  cancelAutoTransferPick(): void {
+    this.autoTransferPickFrom = null;
+    this.autoTransferPickDests.clear();
+  }
+
+  /**
+   * Turn auto-transfer on (picker or instant when only one other base) or off if already on.
+   * Caller shows the destination picker when this returns `"pick"`.
+   */
+  toggleAutoTransferSetup(fromId: number): "off" | "pick" | "done" {
+    const from = this.territories[fromId];
+    if (!from || !this.ownsCommand(from.owner)) return "off";
+    if (this.autoTransferActive(fromId)) {
+      this.clearAutoTransfer(fromId);
+      return "off";
+    }
+    const others = this.autoTransferDestOptions(fromId);
+    if (others.length < 1) return "off";
+    if (others.length === 1) {
+      this.autoTransferTo.set(fromId, [others[0]]);
+      this.autoTransferSlot.set(fromId, 0);
+      return "done";
+    }
+    this.autoTransferPickFrom = fromId;
+    this.autoTransferPickDests.clear();
+    return "pick";
+  }
+
+  toggleAutoTransferPickDest(toId: number): boolean {
+    const fromId = this.autoTransferPickFrom;
+    if (fromId == null || fromId === toId) return false;
+    if (!this.autoTransferDestOptions(fromId).includes(toId)) return false;
+    if (this.autoTransferPickDests.has(toId)) this.autoTransferPickDests.delete(toId);
+    else this.autoTransferPickDests.add(toId);
+    return true;
+  }
+
+  commitAutoTransferPick(): boolean {
+    const fromId = this.autoTransferPickFrom;
+    if (fromId == null || this.autoTransferPickDests.size < 1) return false;
+    const list = [...this.autoTransferPickDests];
+    this.autoTransferTo.set(fromId, list);
+    this.autoTransferSlot.set(fromId, 0);
+    this.autoTransferPickFrom = null;
+    this.autoTransferPickDests.clear();
+    this.notice = "Auto-transfer on.";
+    return true;
+  }
+
+  autoTransferMenuLabel(fromId: number): string {
+    return this.autoTransferActive(fromId) ? "Auto-transfer: On" : "Auto-transfer to";
+  }
+
+  baseMenuIndex(id: number): number {
+    return this.commandBases().findIndex((t) => t.id === id);
+  }
+
+  private nextAutoTransferDest(fromId: number): number | null {
+    const list = this.autoTransferTo.get(fromId);
+    if (!list?.length) return null;
+    const slot = this.autoTransferSlot.get(fromId) ?? 0;
+    const pick = list[slot % list.length];
+    this.autoTransferSlot.set(fromId, slot + 1);
+    return pick ?? null;
+  }
+
+  private trySpawnAutoTransfer(s: Soldier): void {
+    if (s.kind !== "troop" || s.wallId != null) return;
+    const toId = this.nextAutoTransferDest(s.homeId);
+    if (toId == null || toId === s.homeId) return;
+    const to = this.territories[toId];
+    const home = this.territories[s.homeId];
+    if (!to || !home || !this.ownsCommand(home.owner) || !this.ownsCommand(to.owner)) {
+      this.autoTransferTo.delete(s.homeId);
+      this.autoTransferSlot.delete(s.homeId);
+      return;
+    }
+    this.launchMarch(s, toId);
+    this.syncTroops();
   }
 
   private openEyes(): void {
@@ -855,6 +986,21 @@ export class Game {
       return [...homes];
     }
     return [...this.selected];
+  }
+
+  /** Fort ring highlight when more than half of the send pool at this base is selected. */
+  baseHighlighted(id: number): boolean {
+    const pool = this.sendPool(id, "all").filter((s) => this.unitSendable(s));
+    if (pool.length === 0) return false;
+    let selectedCount: number;
+    if (this.picked.size > 0) {
+      selectedCount = pool.filter((s) => this.picked.has(s.id)).length;
+    } else if (this.selected.has(id)) {
+      selectedCount = pool.length;
+    } else {
+      return false;
+    }
+    return selectedCount > pool.length / 2;
   }
 
   /**
@@ -1551,6 +1697,21 @@ export class Game {
     return n;
   }
 
+  /** Turn soldiers already in the field toward one of their own bases (not only their home). */
+  redirectToBase(ids: readonly number[], baseId: number): number {
+    const base = this.territories[baseId];
+    if (!base) return 0;
+    let n = 0;
+    for (const id of ids) {
+      const s = this.soldiers.find((x) => x.id === id);
+      if (!s || s.owner !== base.owner || s.toId === baseId) continue;
+      this.launchMarch(s, baseId);
+      n += 1;
+    }
+    if (n > 0) this.syncTroops();
+    return n;
+  }
+
   /**
    * Stop this side's marches where the soldiers already stand.
    * A hold point keeps them from walking home on their own.
@@ -1881,13 +2042,13 @@ export class Game {
 
   private clash(dead: Set<number>): void {
     const live = this.soldiers;
-    const r2 = FIGHT_RADIUS * FIGHT_RADIUS;
+    const r2 = DUEL_RANGE * DUEL_RANGE;
     this.refreshGrid();
     for (let i = 0; i < live.length; i++) {
       const a = live[i];
       if (dead.has(a.id)) continue;
       if (!this.canClash(a)) continue;
-      const n = this.grid.queryInto(a.x, a.y, FIGHT_RADIUS, this.nearClash);
+      const n = this.grid.queryInto(a.x, a.y, DUEL_RANGE, this.nearClash);
       let bestTroop: Soldier | null = null;
       let bestTroopD2 = Infinity;
       let gunnerFoe: Soldier | null = null;
@@ -1903,9 +2064,11 @@ export class Game {
         const d2 = dx * dx + dy * dy;
         if (d2 > r2) continue;
         if (a.kind === "troop" && b.kind === "troop") {
-          if (this.foeTaken(b.id, a.id)) continue;
-          if (d2 < bestTroopD2) {
-            bestTroopD2 = d2;
+          if (this.foeFull(b.id, a.id)) continue;
+          // A free foe always comes before joining in on a taken one.
+          const rank = d2 + (this.foeTaken(b.id, a.id) ? r2 * 4 : 0);
+          if (rank < bestTroopD2) {
+            bestTroopD2 = rank;
             bestTroop = b;
           }
           continue;
@@ -1922,26 +2085,91 @@ export class Game {
         continue;
       }
       if (gunnerFoe) {
-        a.hp -= 1;
-        gunnerFoe.hp -= 1;
-        this.addPop((a.x + gunnerFoe.x) * 0.5, (a.y + gunnerFoe.y) * 0.5);
-        if (a.hp <= 0) dead.add(a.id);
-        if (gunnerFoe.hp <= 0) dead.add(gunnerFoe.id);
+        if (this.clock < Math.max(a.touchAt ?? 0, gunnerFoe.touchAt ?? 0)) continue;
+        a.touchAt = gunnerFoe.touchAt = this.clock + SPEAR_STRIKE;
+        // The winner lives. Both land the last hit together: both die.
+        const pa = this.hitPower(a, gunnerFoe);
+        const pb = this.hitPower(gunnerFoe, a);
+        if (this.rollBlock()) gunnerFoe.blockAt = this.clock;
+        else this.wound(gunnerFoe, pa, dead, a);
+        if (this.rollBlock()) a.blockAt = this.clock;
+        else this.wound(a, pb, dead, gunnerFoe);
       }
     }
   }
 
-  private beginStrike(s: Soldier, x: number, y: number, aimId: number | null, exclusive = true): boolean {
+  /** Health share each hit by `s` takes from `foe`: 1/2, or 1/3 half the time (rolled once per foe). */
+  private hitPower(s: Soldier, foe: Soldier): number {
+    if (s.hitFoe !== foe.id || s.hitPower == null) {
+      s.hitFoe = foe.id;
+      s.hitPower = 1 / (KILL_HITS + (this.rng() < KILL_EXTRA_CHANCE ? 1 : 0));
+    }
+    return s.hitPower;
+  }
+
+  private rollBlock(): boolean {
+    return this.rng() < COMBAT.blockChance;
+  }
+
+  /** Start one attack: stab or swing at random (looks only), and whether the foe will block it. */
+  private startAttack(s: Soldier, followUp: boolean): void {
+    s.strikeT = 0;
+    s.lastMove = followUp ? s.attackMove : undefined;
+    s.restrike = followUp;
+    s.attackMove = this.rng() < 0.5 ? "stab" : "swing";
+    s.willBlock = this.rollBlock();
+  }
+
+  /** Would a hit of this power finish the soldier, given the wounds it carries? */
+  private wouldKill(s: Soldier, power: number): boolean {
+    return (s.wounds ?? 0) + power >= 0.999;
+  }
+
+  /** A hit lands. Wounds stay for good, so a winner enters its next fight hurt. True when it kills. */
+  private wound(s: Soldier, power: number, dead: Set<number>, from?: Point): boolean {
+    // Looks only: flash + knock-back away from whoever hit it.
+    s.hitAt = this.clock;
+    if (from) {
+      const dx = s.x - from.x;
+      const dy = s.y - from.y;
+      const d = Math.hypot(dx, dy) || 1;
+      s.hitDx = dx / d;
+      s.hitDy = dy / d;
+    } else {
+      s.hitDx = -s.faceX;
+      s.hitDy = -s.faceY;
+    }
+    if (!this.wouldKill(s, power)) {
+      s.wounds = (s.wounds ?? 0) + power;
+      return false;
+    }
+    s.wounds = 0; // only matters when a rule gives soldiers more than 1 health
+    this.hitSoldier(s, dead);
+    return true;
+  }
+
+  private beginStrike(s: Soldier, x: number, y: number, aimId: number | null): boolean {
     if (s.kind !== "troop") return false;
     if (s.state === "eject" || s.state === "strike") return false;
-    if (exclusive && aimId != null && this.foeTaken(aimId, s.id)) return false;
+    if (aimId != null && this.foeFull(aimId, s.id)) return false;
     // A miner with gold puts it down before it fights.
     if (s.mine && s.mine.carry > 0) this.dropGold(s);
+    // Turn to the foe first at the normal rate; stab once roughly facing it.
+    // (It used to snap round in one frame to strike behind itself.)
+    const dx = x - s.x;
+    const dy = y - s.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 0.0001 && (s.faceX * dx + s.faceY * dy) / d < 0.94) {
+      this.turnFace(s, dx, dy, MARCH_TURN_RATE);
+      this.addClaim(aimId, s.id);
+      return true;
+    }
     this.faceToward(s, x, y);
     s.state = "strike";
-    s.strikeT = 0;
+    this.startAttack(s, false);
     s.aimId = aimId;
     this.addClaim(aimId, s.id);
+    this.addStriker(aimId, s.id);
     return true;
   }
 
@@ -1951,7 +2179,7 @@ export class Game {
     this.faceToward(s, dest.center.x, dest.center.y);
     if (s.state !== "strike") {
       s.state = "strike";
-      s.strikeT = 0;
+      this.startAttack(s, false);
     }
     s.aimId = null;
     return true;
@@ -1960,7 +2188,12 @@ export class Game {
   private resolveStrikes(dead: Set<number>): void {
     const finishing = this.soldiers.filter((s) => s.state === "strike" && s.strikeT >= 1);
     for (const s of finishing) {
-      if (this.landSpear(s, dead)) {
+      if (dead.has(s.id)) continue; // lost the duel this very tick
+      const hit = this.landSpear(s, dead);
+      if (hit === "again") {
+        // Foe still standing: attack again without breaking off.
+        this.startAttack(s, true);
+      } else if (hit === "spent") {
         this.addPop(s.x, s.y);
         dead.add(s.id);
       } else {
@@ -1976,65 +2209,95 @@ export class Game {
       s.state = "mine";
       return;
     }
-    s.marchPt = null;
     if (s.toId != null) {
+      s.marchPt = null;
       s.state = "march";
       return;
     }
     if (s.wallId != null) {
+      s.marchPt = null;
       s.state = "defend";
+      return;
+    }
+    if (s.marchPt) {
+      // Carry on to where it was ordered (or back to its spot).
+      s.marchBest = undefined;
+      s.marchStall = 0;
+      s.state = "march";
       return;
     }
     s.state = "idle";
   }
 
-  /** True when the thrust connects — attacker only dies on a successful hit. */
-  private landSpear(s: Soldier, dead: Set<number>): boolean {
+  /**
+   * "over": the duel is decided (winner lives and carries on). "again": the foe
+   * needs more hits. "spent": hit a base, which costs the attacker. "miss": nothing there.
+   */
+  private landSpear(s: Soldier, dead: Set<number>): "over" | "again" | "spent" | "miss" {
     const dest = s.toId != null ? this.territories[s.toId] : undefined;
-    const reach2 = (FIGHT_RADIUS * 1.5) ** 2;
+    const reach2 = Math.max(FIGHT_RADIUS * 1.5, DUEL_RANGE * 1.3) ** 2;
     if (s.aimId != null) {
       const foe = this.soldiers.find((o) => o.id === s.aimId && o.owner !== s.owner);
       if (foe && !dead.has(foe.id)) {
         const dx = foe.x - s.x;
         const dy = foe.y - s.y;
         if (dx * dx + dy * dy <= reach2) {
-          this.hitSoldier(foe, dead);
-          return true;
+          if (s.willBlock) return "again"; // stopped by the shield: no damage
+          // Even fight: whoever attacked first gets here first and wins. Foe's own
+          // killing hit due at (almost) the same moment: both die.
+          const tie =
+            foe.state === "strike" &&
+            foe.aimId === s.id &&
+            !foe.willBlock &&
+            (1 - foe.strikeT) * SPEAR_STRIKE <= TIE_SECS &&
+            this.wouldKill(s, this.hitPower(foe, s));
+          if (!this.wound(foe, this.hitPower(s, foe), dead, s)) return "again";
+          if (tie) this.wound(s, this.hitPower(foe, s), dead, foe);
+          return "over";
         }
       }
       if (dest && dest.owner !== s.owner && atBaseStrike(s.x, s.y, dest)) {
         dest.health -= 1;
         if (dest.health <= 0) this.takeBase(dest, s.owner, dead);
-        return true;
+        return "spent";
       }
-      return false;
+      return "miss";
     }
     if (dest && dest.owner !== s.owner && atBaseStrike(s.x, s.y, dest)) {
       dest.health -= 1;
       if (dest.health <= 0) this.takeBase(dest, s.owner, dead);
-      return true;
+      return "spent";
     }
-    return false;
+    return "miss";
   }
 
   private nearestFoe(s: Soldier, reach: number, dead: ReadonlySet<number>): Soldier | null {
     let best: Soldier | null = null;
     let bestD2 = reach * reach;
+    // Joins a foe only one friend is on, when no free foe is in reach.
+    let join: Soldier | null = null;
+    let joinD2 = reach * reach;
     const grid = this.ensureGrid();
     const n = grid.queryInto(s.x, s.y, reach, this.nearFoe);
     for (let i = 0; i < n; i++) {
       const o = this.soldiers[this.nearFoe[i]];
       if (!o || o.id === s.id || o.owner === s.owner || dead.has(o.id) || insideMine(o)) continue;
       if (!this.fog.explored(s.owner, o.x, o.y)) continue;
-      if (this.foeTaken(o.id, s.id)) continue;
+      if (this.foeFull(o.id, s.id)) continue;
       const dx = o.x - s.x;
       const dy = o.y - s.y;
       const d2 = dx * dx + dy * dy;
+      if (this.foeTaken(o.id, s.id)) {
+        if (d2 > joinD2) continue;
+        joinD2 = d2;
+        join = o;
+        continue;
+      }
       if (d2 > bestD2) continue;
       bestD2 = d2;
       best = o;
     }
-    return best;
+    return best ?? join;
   }
 
   private addPop(x: number, y: number): void {
@@ -2400,6 +2663,7 @@ export class Game {
     if (aim) this.faceToward(born, aim.x, aim.y);
     else this.faceOutward(born, base);
     this.soldiers.push(born);
+    this.spawnAutoTransfer.add(born.id);
   }
 
   private spawnGunner(base: Territory): void {
@@ -2476,8 +2740,8 @@ export class Game {
     s.lockId = null;
     s.marchPt = null;
     if (s.wallId != null) {
+      // Walk back to the wall spot; the turn happens on the way (no snap).
       s.state = "return";
-      this.faceToward(s, s.restX, s.restY);
       return;
     }
     const home = this.territories[s.homeId];
@@ -2538,7 +2802,15 @@ export class Game {
   private assignGunnerAims(): void {
     const claimed = new Set<number>();
     const assignFromFoes = (guns: Soldier[], foes: Soldier[]): void => {
+      // Finish a foe already hit before picking a new one (wounds stay on it).
       for (const g of guns) {
+        if (g.hitFoe == null || claimed.has(g.hitFoe) || this.foeTaken(g.hitFoe, g.id)) continue;
+        if (!foes.some((f) => f.id === g.hitFoe)) continue;
+        claimed.add(g.hitFoe);
+        g.aimId = g.hitFoe;
+      }
+      for (const g of guns) {
+        if (g.aimId != null) continue;
         let best: Soldier | null = null;
         let bestD = 9999;
         for (const f of foes) {
@@ -2554,6 +2826,25 @@ export class Game {
           claimed.add(best.id);
           g.aimId = best.id;
         }
+      }
+      // Every foe has someone on it: spare bowmen back up a lone attacker (2 in all).
+      const guard = new Map<number, number>();
+      for (const g of guns) if (g.aimId != null) guard.set(g.aimId, (guard.get(g.aimId) ?? 0) + 1);
+      for (const g of guns) {
+        if (g.aimId != null) continue;
+        let best: Soldier | null = null;
+        let bestD = Infinity;
+        for (const f of foes) {
+          if ((guard.get(f.id) ?? 0) + (this.strikers.get(f.id)?.length ?? 0) >= GANG_MAX) continue;
+          const d = dist(g, f);
+          if (d < bestD) {
+            bestD = d;
+            best = f;
+          }
+        }
+        if (!best) continue;
+        guard.set(best.id, (guard.get(best.id) ?? 0) + 1);
+        g.aimId = best.id;
       }
     };
 
@@ -2640,8 +2931,9 @@ export class Game {
     const dy = s.y - wall.from.y;
     const d = Math.hypot(dx, dy);
     if (d < 1) return;
-    s.faceX = dx / d;
-    s.faceY = dy / d;
+    // Turn to look out at the normal rate (it used to snap round in one frame).
+    s.faceGoalX = dx / d;
+    s.faceGoalY = dy / d;
   }
 
   private faceToward(s: Soldier, x: number, y: number): void {
@@ -2690,6 +2982,8 @@ export class Game {
       owner: from.owner,
       life: 1.4,
       toId: to.id,
+      power: this.hitPower(from, to),
+      blocked: this.rollBlock(),
     });
   }
 
@@ -2794,8 +3088,11 @@ export class Game {
       shot.life -= dt;
       if (shot.life <= 0) continue;
       const aimed = shot.toId != null ? this.soldiers.find((s) => s.id === shot.toId) : undefined;
+      if (aimed && shot.blocked && dist(shot, aimed) <= DEFENSE_HIT + DEFENSE_SHOT_SPEED * BLOCK_LEAD) {
+        if (this.clock - (aimed.blockAt ?? -9) > BLOCK_LEAD * 2) aimed.blockAt = this.clock;
+      }
       if (aimed && !dead.has(aimed.id) && aimed.owner !== shot.owner && dist(shot, aimed) <= DEFENSE_HIT) {
-        this.hitSoldier(aimed, dead);
+        if (!shot.blocked) this.wound(aimed, shot.power, dead, { x: shot.x - shot.vx, y: shot.y - shot.vy });
         continue;
       }
       keep.push(shot);
@@ -2804,6 +3101,18 @@ export class Game {
   }
 
   private stepSoldier(s: Soldier, dt: number): void {
+    if (s.faceGoalX != null && s.faceGoalY != null) {
+      if (s.state !== "idle") {
+        s.faceGoalX = undefined;
+        s.faceGoalY = undefined;
+      } else {
+        this.turnFace(s, s.faceGoalX, s.faceGoalY);
+        if (s.faceX * s.faceGoalX + s.faceY * s.faceGoalY > 0.9995) {
+          s.faceGoalX = undefined;
+          s.faceGoalY = undefined;
+        }
+      }
+    }
     if (s.state === "mine") {
       this.stepMiner(s, dt);
       return;
@@ -2845,6 +3154,7 @@ export class Game {
             else this.faceOutward(s, home);
           }
         }
+        if (this.spawnAutoTransfer.delete(s.id)) this.trySpawnAutoTransfer(s);
       }
       return;
     }
@@ -2852,12 +3162,26 @@ export class Game {
     if (s.state === "strike") {
       if (s.aimId != null) {
         const foe = this.soldiers.find((o) => o.id === s.aimId);
-        if (foe) this.faceToward(s, foe.x, foe.y);
+        if (!foe) {
+          // Someone else killed it: stop stabbing at nothing.
+          this.resumeAfterMissedStrike(s);
+          return;
+        }
+        // An attack lasts a second: keep up with a foe that is walking away.
+        if (dist(s, foe) > DUEL_RANGE) this.stepToward(s, foe.x, foe.y, ARMY_SPEED * dt, null);
+        this.faceToward(s, foe.x, foe.y);
       } else if (s.toId != null) {
         const dest = this.territories[s.toId];
         if (dest) this.faceToward(s, dest.center.x, dest.center.y);
       }
+      const before = s.strikeT;
       s.strikeT = Math.min(1, s.strikeT + dt / SPEAR_STRIKE);
+      // About to land on a shield: the foe raises it now.
+      const raise = 1 - BLOCK_LEAD / SPEAR_STRIKE;
+      if (s.willBlock && s.aimId != null && before < raise && s.strikeT >= raise) {
+        const foe = this.soldiers.find((o) => o.id === s.aimId);
+        if (foe) foe.blockAt = this.clock;
+      }
       return;
     }
 
@@ -2907,25 +3231,34 @@ export class Game {
     if (s.state === "defend") {
       const foes = this.defendFoes(s);
       const open = foes.filter((f) => !this.foeTaken(f.id, s.id));
-      const target = this.lockFoe(s, open.length > 0 ? open : foes);
+      const room = open.length > 0 ? open : foes.filter((f) => !this.foeFull(f.id, s.id));
+      const target = this.lockFoe(s, room.length > 0 ? room : foes);
       if (!target) {
         this.sendHome(s);
         return;
       }
       const best = dist({ x: s.x, y: s.y }, target);
-      this.turnFace(s, target.x - s.x, target.y - s.y);
+      // Face the foe only when standing to fight; while moving, steering turns
+      // the body (turning here too doubled the turn speed: snappy).
+      if (best <= DUEL_RANGE) this.turnFace(s, target.x - s.x, target.y - s.y);
       if (s.wallId != null) {
         const wall = this.walls.find((w) => w.id === s.wallId);
         if (wall) {
           const ranks = this.wallRanks(wall, this.wallCrew(wall).length);
-          if (!this.nearWall(wall, target, WALL_LEASH, ranks)) {
+          if (!this.wallGuards(wall, target, ranks)) {
+            this.sendHome(s);
+            return;
+          }
+          // Not one of the crew picked to answer this attack: back into the line.
+          const picked = this.wallEngaged.get(wall.id);
+          if (s.kind !== "gunner" && picked && !picked.has(s.id) && best > WALL_BACK_REACH) {
             this.sendHome(s);
             return;
           }
         }
       }
-      if (best <= FIGHT_RADIUS) {
-        if (s.kind === "troop" && !this.beginStrike(s, target.x, target.y, target.id, open.length > 0)) {
+      if (best <= DUEL_RANGE) {
+        if (s.kind === "troop" && !this.beginStrike(s, target.x, target.y, target.id)) {
           s.lockId = null;
         }
         return;
@@ -2942,8 +3275,8 @@ export class Game {
         const foe = this.nearestFoe(s, FIGHT_RADIUS * 2.5, NO_DEAD);
         if (foe) {
           const d = dist(s, foe);
-          if (d <= FIGHT_RADIUS && this.isCombatFront(s, foe) && this.beginStrike(s, foe.x, foe.y, foe.id)) return;
-          if (d > FIGHT_RADIUS) {
+          if (d <= DUEL_RANGE && this.isCombatFront(s, foe) && this.beginStrike(s, foe.x, foe.y, foe.id)) return;
+          if (d > DUEL_RANGE) {
             if (this.holdInCombatFile(s, foe)) return;
             this.stepToward(s, foe.x, foe.y, step, null);
             return;
@@ -3005,9 +3338,9 @@ export class Game {
           const foe = this.nearestFoe(s, FIGHT_RADIUS * 2.5, NO_DEAD);
           if (foe) {
             const d = dist(s, foe);
-            if (d <= FIGHT_RADIUS && this.isCombatFront(s, foe) && this.beginStrike(s, foe.x, foe.y, foe.id))
+            if (d <= DUEL_RANGE && this.isCombatFront(s, foe) && this.beginStrike(s, foe.x, foe.y, foe.id))
               return;
-            if (d > FIGHT_RADIUS) {
+            if (d > DUEL_RANGE) {
               if (this.holdInCombatFile(s, foe)) return;
               this.stepToward(s, foe.x, foe.y, ARMY_SPEED * dt, null);
               return;
@@ -3015,7 +3348,7 @@ export class Game {
           }
         } else if (!nearDest) {
           const foe = this.nearestFoe(s, FIGHT_RADIUS, NO_DEAD);
-          if (foe && foe.kind === "troop") return;
+          if (foe) return;
         }
       }
       const step = ARMY_SPEED * dt;
@@ -3069,6 +3402,36 @@ export class Game {
     this.refreshClearR();
     for (const s of this.soldiers) {
       if (s.homeId === dest.id && s.state !== "march") dead.add(s.id);
+    }
+    this.rehomeOrphans(dead);
+  }
+
+  /**
+   * Units whose home base now belongs to someone else (it was captured while
+   * they were out) join their side's nearest base. Ones that were walking home
+   * to the lost base turn for the new one; field orders (scouting, attacks,
+   * walls) carry on. Without this they circled the lost base forever.
+   */
+  private rehomeOrphans(dead?: Set<number>): void {
+    for (const s of this.soldiers) {
+      if (dead?.has(s.id)) continue;
+      const home = this.territories[s.homeId];
+      if (!home || home.owner === s.owner) continue;
+      let best: Territory | null = null;
+      let bestD = Infinity;
+      for (const t of this.territories) {
+        if (t.owner !== s.owner) continue;
+        const d = dist(s, t.center);
+        if (d < bestD) {
+          bestD = d;
+          best = t;
+        }
+      }
+      if (!best) continue; // side has no base left: nothing to go to
+      const wasGoingHome = s.toId === home.id;
+      s.homeId = best.id;
+      if (s.wallId != null) continue;
+      if (wasGoingHome || (s.state !== "march" && s.state !== "strike")) this.launchMarch(s, best.id);
     }
   }
 
@@ -3146,6 +3509,17 @@ export class Game {
     return false;
   }
 
+  /**
+   * Near the wall, or slipped through it: the home side keeps a deeper leash
+   * (one more WALL_LEASH band past the last rank) so leakers get chased down
+   * instead of walking off untouched.
+   */
+  private wallGuards(wall: Wall, p: Point, ranks: number): boolean {
+    if (this.nearWall(wall, p, WALL_LEASH, ranks)) return true;
+    const sign = behindSign(wall.path, wall.from);
+    return pathHits(offsetPath(wall.path, sign * (ranks * SOLDIER_GAP + WALL_LEASH)), p, WALL_LEASH);
+  }
+
   private wallThreats(wall: Wall): Soldier[] {
     const crew = this.wallCrew(wall);
     if (crew.length === 0) return [];
@@ -3160,7 +3534,7 @@ export class Game {
     for (const s of this.soldiers) {
       if (s.owner === wall.owner) continue;
       if (!this.fog.explored(wall.owner, s.x, s.y)) continue;
-      if (this.nearWall(wall, s, WALL_LEASH, ranks)) add(s);
+      if (this.wallGuards(wall, s, ranks)) add(s);
     }
     for (const g of crew) {
       if (g.kind !== "gunner" || g.state === "return" || g.state === "eject") continue;
@@ -3262,13 +3636,27 @@ export class Game {
   }
 
   /**
-   * Another soldier is already dueling or covering this foe — no gang-ups.
+   * Another soldier is already dueling or covering this foe, so free foes come first.
    * Reads the claim index (rebuilt each phase, added to as strikes/locks start)
    * instead of scanning every soldier, which made big fights O(n^2..n^3).
    */
   private foeTaken(foeId: number, exceptId: number): boolean {
     const c = this.claims.get(foeId);
     return c !== undefined && c !== exceptId;
+  }
+
+  /** GANG_MAX friends are already striking this foe: no room for one more. */
+  private foeFull(foeId: number, exceptId: number): boolean {
+    const on = this.strikers.get(foeId);
+    if (!on) return false;
+    return on.length - (on.includes(exceptId) ? 1 : 0) >= GANG_MAX;
+  }
+
+  private addStriker(foeId: number | null, sid: number): void {
+    if (foeId == null) return;
+    const on = this.strikers.get(foeId);
+    if (!on) this.strikers.set(foeId, [sid]);
+    else if (!on.includes(sid)) on.push(sid);
   }
 
   private addClaim(foeId: number | null, sid: number): void {
@@ -3280,8 +3668,10 @@ export class Game {
 
   private rebuildClaims(): void {
     this.claims.clear();
+    this.strikers.clear();
     for (const s of this.soldiers) {
       if (s.state === "strike" || s.state === "defend") this.addClaim(s.aimId, s.id);
+      if (s.state === "strike") this.addStriker(s.aimId, s.id);
       if (s.state === "defend") this.addClaim(s.lockId, s.id);
     }
   }
@@ -3556,14 +3946,14 @@ export class Game {
     }
     // Facing follows the route alone; the crowd term below only moves the body.
     const toWall = s.state === "return" && s.wallId != null;
-    const walking = (s.state === "march" || s.state === "return") && !close && !toWall;
+    const walking = (s.state === "march" || s.state === "return" || s.state === "defend") && !close && !toWall;
     if (close) {
       // no turn: a target this near flips direction every shove
     } else if (toWall) {
       // Heading to a wall spot: walk straight at it and keep one facing. Only
       // re-aim when the spot is clearly off to the side (> ~45deg); crowd shoves
       // never turn the body, so nothing spins on the way to the wall.
-      if (s.faceX * dx + s.faceY * dy < 0.7) this.faceToward(s, s.x + dx, s.y + dy);
+      if (s.faceX * dx + s.faceY * dy < 0.7) this.turnFace(s, dx, dy, MARCH_TURN_RATE);
     } else if (walking) {
       // Turn at a visible rate and walk along the current facing, so a new order
       // reads as a quick curving turn instead of an instant pivot. Speed drops
@@ -3694,19 +4084,49 @@ export class Game {
       const i = this.nearestSlot(wall.spots, used, { x: s.restX, y: s.restY });
       if (i >= 0) used.add(i);
     }
-    const incoming = crew.filter((s) => s.state === "return").sort((a, b) => {
-      const ia = this.nearestSlot(wall.spots, used, a);
-      const ib = this.nearestSlot(wall.spots, used, b);
-      const da = ia < 0 ? 9999 : dist(a, wall.spots[ia]);
-      const db = ib < 0 ? 9999 : dist(b, wall.spots[ib]);
-      return da - db;
-    });
+    // Fill front to back: the walkers closest to the line take the front-most
+    // free spots (nearest one along the line), later ones the rows behind. They
+    // used to take the nearest spot, so crews from the base posted the back
+    // rows first and the rest had to push through them (stuck, vibrating).
+    const line = wall.path;
+    const toLine = (p: Point): number => {
+      if (line.length < 2) return dist(p, line[0] ?? p);
+      let d = Infinity;
+      for (let i = 1; i < line.length; i++) d = Math.min(d, distToSeg(p, line[i - 1], line[i]));
+      return d;
+    };
+    const rank = wall.spots.map((p) => Math.round(toLine(p) / SOLDIER_GAP));
+    // Almost there: keep that spot (re-handing it made bodies swap and jitter).
+    const keeps = new Set<number>();
+    for (const s of crew) {
+      if (s.state !== "return" || dist(s, { x: s.restX, y: s.restY }) > SOLDIER_GAP * 2) continue;
+      const i = this.nearestSlot(wall.spots, used, { x: s.restX, y: s.restY });
+      // Only a spot that still exists on this wall (it may have moved).
+      if (i >= 0 && dist(wall.spots[i], { x: s.restX, y: s.restY }) < SOLDIER_GAP * 0.5) {
+        used.add(i);
+        keeps.add(s.id);
+      }
+    }
+    const incoming = crew
+      .filter((s) => s.state === "return" && !keeps.has(s.id))
+      .sort((a, b) => toLine(a) - toLine(b));
     for (const s of incoming) {
-      const i = this.nearestSlot(wall.spots, used, s);
-      if (i < 0) continue;
-      used.add(i);
-      s.restX = wall.spots[i].x;
-      s.restY = wall.spots[i].y;
+      let best = -1;
+      let bestRank = Infinity;
+      let bestD = Infinity;
+      for (let i = 0; i < wall.spots.length; i++) {
+        if (used.has(i)) continue;
+        const d = dist(s, wall.spots[i]);
+        if (rank[i] < bestRank || (rank[i] === bestRank && d < bestD)) {
+          bestRank = rank[i];
+          bestD = d;
+          best = i;
+        }
+      }
+      if (best < 0) continue;
+      used.add(best);
+      s.restX = wall.spots[best].x;
+      s.restY = wall.spots[best].y;
     }
   }
 
@@ -4505,6 +4925,9 @@ export class Game {
 
   private assignDefense(): void {
     this.assignWallDefense();
+    this.rehomeOrphans();
+    // Walls filling up: re-hand spots a few times a second (front rows first).
+    if (this.tickNo % 10 === 0) this.guideWalls();
     for (const t of this.territories) {
       if (t.owner === "neutral") continue;
       const underAttack = this.baseUnderAttack(t);
@@ -4525,16 +4948,19 @@ export class Game {
       if (crew.length === 0) continue;
       const threats = this.wallThreats(wall);
       if (threats.length > 0) {
+        // An enemy close to any part of the wall (front, middle, edge): the
+        // whole crew moves on it at once, every rank and both edges. No waves.
+        const engaged = new Set<number>(crew.map((s) => s.id));
+        this.wallEngaged.set(wall.id, engaged);
         for (const s of crew) {
           if (s.state === "strike") continue;
           if (!this.wallPosted(s) && s.state !== "defend") continue;
-          // Front rank steps out along the line for any breach; deeper ranks
-          // stay put so the line does not collapse inward.
-          if (s.kind !== "gunner" && this.wallSoldierRank(wall, s) > 0 && s.state !== "defend") continue;
+          if (!engaged.has(s.id)) continue;
           s.state = "defend";
         }
         continue;
       }
+      this.wallEngaged.delete(wall.id);
       const fighting = crew.some((s) => s.state === "defend");
       if (fighting) this.packWall(wall);
       for (const s of crew) {
